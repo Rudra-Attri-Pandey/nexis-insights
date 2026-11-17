@@ -10,3 +10,4 @@ node_modules/
 data/
 *.sqlite3
 __pycache__/
+.env*

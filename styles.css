@@ -64,7 +64,7 @@
 }
 
 body {
-  background-color: var(--bg-darker);
+  background: linear-gradient(rgba(7,9,19,0.72), rgba(7,9,19,0.72)), linear-gradient(135deg, #496600 0%, #660E00 25%, #002566 50%, #97BB3E 75%, #E68474 100%); background-attachment: fixed;
   color: var(--text-main);
   font-family: var(--font-sans);
   line-height: 1.6;

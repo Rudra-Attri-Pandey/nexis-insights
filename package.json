@@ -1,39 +1,39 @@
-{
-  "name": "@voidreformer/nexis-insights",
-  "version": "1.0.0",
-  "description": "Universal Product Feedback & Multi-Category Price Intelligence Engine powered by NVIDIA Nemotron 3 Ultra 550B & WASM SQLite",
-  "main": "server.js",
-  "repository": {
-    "type": "git",
-    "url": "git+https://github.com/voidreformer/nexis-insights.git"
-  },
-  "publishConfig": {
-    "registry": "https://npm.pkg.github.com"
-  },
-  "scripts": {
-    "start": "node server.js"
-  },
-  "keywords": [
-    "nvidia-nemotron",
-    "ai-product-intelligence",
-    "price-tracker",
-    "sentiment-analysis",
-    "sqlite-wasm",
-    "e-commerce"
-  ],
-  "author": "voidreformer",
-  "license": "MIT",
-  "type": "commonjs",
-  "dependencies": {
-    "axios": "^1.18.1",
-    "bcryptjs": "^3.0.3",
-    "cheerio": "^1.2.0",
-    "cors": "^2.8.6",
-    "dotenv": "^17.4.2",
-    "express": "^5.2.1",
-    "jsonwebtoken": "^9.0.3",
-    "openai": "^6.48.0",
-    "sql.js": "^1.14.1",
-    "uuid": "^14.0.1"
-  }
+﻿{
+    "name":  "@voidreformer/nexis-insights",
+    "version":  "1.0.0",
+    "description":  "Universal Product Feedback \u0026 Multi-Category Price Intelligence Engine powered by NVIDIA Nemotron 3 Ultra 550B \u0026 WASM SQLite",
+    "main":  "server.js",
+    "repository":  {
+                       "type":  "git",
+                       "url":  "git+https://github.com/voidreformer/nexis-insights.git"
+                   },
+    "publishConfig":  {
+                          "registry":  "https://npm.pkg.github.com"
+                      },
+    "scripts":  {
+                    "start":  "node server.js"
+                },
+    "keywords":  [
+                     "nvidia-nemotron",
+                     "ai-product-intelligence",
+                     "price-tracker",
+                     "sentiment-analysis",
+                     "sqlite-wasm",
+                     "e-commerce"
+                 ],
+    "author":  "voidreformer",
+    "license":  "MIT",
+    "type":  "commonjs",
+    "dependencies":  {
+                         "axios":  "^1.18.1",
+                         "bcryptjs":  "^3.0.3",
+                         "cheerio":  "^1.2.0",
+                         "cors":  "^2.8.6",
+                         "dotenv":  "^16.6.1",
+                         "express":  "^4.21.2",
+                         "jsonwebtoken":  "^9.0.3",
+                         "openai":  "^6.48.0",
+                         "sql.js":  "^1.14.1",
+                         "uuid":  "^14.0.1"
+                     }
 }

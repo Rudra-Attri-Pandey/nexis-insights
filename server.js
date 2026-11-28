@@ -18,13 +18,10 @@ app.use(express.json());
 // Degraded-mode visibility: every response names the storage tier that served
 // it (X-Storage-Tier: supabase | sqlite-wasm | unavailable), so "sometimes the
 // data disappears" is debuggable in production without guessing.
-// TEMPORARILY DISABLED for debugging 500 errors
-/*
 app.use((req, res, next) => {
   res.setHeader('X-Storage-Tier', db.storageTier());
   next();
 });
-*/
 
 // SECURITY: index.html/app.js/styles.css live at the project root, so there is
 // no separate public/ dir to isolate. Block sensitive files before serving

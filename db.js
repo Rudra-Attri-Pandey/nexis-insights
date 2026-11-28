@@ -100,6 +100,14 @@ async function initDb() {
   return dbInitPromise;
 }
 
+// Degraded-mode visibility: name the store actually serving requests.
+// 'supabase' when PostgREST is configured, 'sqlite-wasm' when the in-process
+// sql.js database initialized, 'unavailable' if initialization failed.
+function storageTier() {
+  if (sbConfigured()) return 'supabase';
+  return db ? 'sqlite-wasm' : 'unavailable';
+}
+
 // jsonb columns may come back as native objects (PostgREST) or JSON strings
 // (legacy sql.js rows) — normalize on read for backward compatibility.
 function parseMaybeJson(value, fallback) {
@@ -393,6 +401,7 @@ async function clearUserVectors(userId) {
 
 module.exports = {
   initDb,
+  storageTier,
   createUser,
   findUserByEmail,
   findUserById,

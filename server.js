@@ -27,7 +27,7 @@ app.use((req, res, next) => {
 // no separate public/ dir to isolate. Block sensitive files before serving
 // anything, and never serve dotfiles (which covers .env, .git, etc.).
 app.use((req, res, next) => {
-  if (/(\.env$|\.db$|\.db-journal$|\.log$|\.git|server\.js$|db\.js$|package.*\.json$|vercel\.json$|render\.yaml$|dockerfile$|docker-compose\.yml$|\.npmrc$)/i.test(req.path)) {
+  if (/(\.env$|\.db$|\.db-journal$|\.log$|\.git|server\.js$|supabase\.js$|db\.js$|package.*\.json$|vercel\.json$|render\.yaml$|dockerfile$|docker-compose\.yml$|\.npmrc$)/i.test(req.path)) {
     return res.status(404).send('Not found');
   }
   next();

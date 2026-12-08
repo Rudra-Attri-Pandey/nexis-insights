@@ -1,32 +1,7 @@
-# Contributing to 
+# Contributing to nexis-insights
 
-Thanks for contributing! Here's how to get started.
+Fork the repository, clone your fork, and create a feature branch. Install dependencies with `npm install` and start the application with `npm start`. Follow the README for configuration and use synthetic data only.
 
-## How to Contribute
+Manually verify affected workflows and document the results; no npm test script is configured.
 
-1. Fork the repo
-2. Create a feature branch: git checkout -b feature/your-feature-name
-3. Make your changes
-4. Test locally: 
-pm install && npm run dev
-5. Commit: git commit -m "feat: your change"
-6. Push: git push origin feature/your-feature-name
-7. Open a Pull Request
-
-## Code Style
-
-- Use 2-space indentation
-- Prefer named exports over default exports
-- Add JSDoc comments for public functions
-- Keep functions small and focused
-
-## Testing
-
-Run the test suite before submitting:
-`ash
-npm test
-`
-
-## License
-
-MIT License 2026 — VoidReformer
+Keep changes focused, follow existing conventions, and document behavior changes. Commit and push your branch, then open a pull request against main with reproduction steps or test evidence. Never commit secrets, personal data or local databases. Licensing terms are unchanged; consult existing repository declarations.

@@ -1,9 +1,10 @@
 # 🔮 Nexis Insights — Universal Product Feedback & Price Intelligence Engine
 
+[![CI](https://github.com/Rudra-Attri-Pandey/nexis-insights/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Rudra-Attri-Pandey/nexis-insights/actions/workflows/ci.yml)
+
 **AI-powered product feedback analyzer featuring sentiment analysis, customer insights, theme extraction, and competitive price intelligence.**
 
 [![Live App](https://img.shields.io/badge/🌐_Live_App-02productfeedbackanalyzer.vercel.app-000000?style=for-the-badge&logo=vercel)](https://02productfeedbackanalyzer.vercel.app)
-![Build Status](https://img.shields.io/badge/Build-Passing-brightgreen?style=for-the-badge)
 ![AI Engine](https://img.shields.io/badge/AI%20Engine-NVIDIA%20Nemotron%203%20Ultra%20550B-76B900?style=for-the-badge&logo=nvidia)
 ![Database](https://img.shields.io/badge/Database-SQLite%20WASM%20(sql.js)-003B57?style=for-the-badge&logo=sqlite)
 ![License](https://img.shields.io/badge/License-MIT-blue?style=for-the-badge)

@@ -1,5 +1,7 @@
 # 🔮 Nexis Insights — Universal Product Feedback & Price Intelligence Engine
 
+**Transform customer feedback into actionable product intelligence with AI-powered sentiment analysis, recurring theme detection, and competitive pricing insights.**
+
 [![Live App](https://img.shields.io/badge/🌐_Live_App-02productfeedbackanalyzer.vercel.app-000000?style=for-the-badge&logo=vercel)](https://02productfeedbackanalyzer.vercel.app)
 ![Build Status](https://img.shields.io/badge/Build-Passing-brightgreen?style=for-the-badge)
 ![AI Engine](https://img.shields.io/badge/AI%20Engine-NVIDIA%20Nemotron%203%20Ultra%20550B-76B900?style=for-the-badge&logo=nvidia)

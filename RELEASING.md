@@ -14,7 +14,10 @@ Preserve the current manifest version until a release is approved. Use SemVer: p
 - [ ] Obtain maintainer approval before tagging or publishing; publish notes with limitations and verification evidence.
 
 ## Current release posture
-The last verified audit passed the high-severity threshold, but a committed lockfile and deployment readiness remain unverified. No stable release is authorized by this document. Do not equate passing functional CI with security compliance.
+The lockfile candidate passed `npm ci`, the API regression suite, and the dependency audit in PR #11. Confirm these checks for the release commit and complete the preview smoke checks before approving a stable release.
+
+## Preview smoke checks
+Open the Vercel Preview deployment for the PR commit and confirm the home page and its static assets load. Using a synthetic empty JSON body, confirm `POST /api/auth/login` returns 400 with an error. Confirm `GET /api/auth/me` returns 401 without a session. Record the preview URL, commit, and results in the pull request.
 
 ## Rollback
-Record the previous deployed commit and configuration before release. If verification fails, stop publication or restore the last known-good deployment using the platform's rollback mechanism. Never rewrite a published tag to hide a failure; document corrections transparently.
+Before release, identify the last known-good Ready production deployment by ID and commit in Vercel. Confirm it is available as a rollback target and record it in the release checklist. If verification fails, stop publication or restore the last known-good deployment using the platform's rollback mechanism. Never rewrite a published tag to hide a failure; document corrections transparently.

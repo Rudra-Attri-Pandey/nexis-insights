@@ -17,3 +17,7 @@ Worker: OpenCode agent
 
 Next worker: N-001 (`npm test`) and N-002 (`/api/health`) are the cheapest
 wins. N-003 must wait for PR #11. Do not commit `.env`, `*.db` or logs.
+
+## 2026-12-12 · N-011
+
+Removed simulated price quotes and fallback analysis from the runtime. Existing user records remain in place.

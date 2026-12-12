@@ -45,3 +45,5 @@ The test boots the app on a random port and needs no network or AI keys.
 
 ## License
 MIT License 2026 — VoidReformer
+
+QuickCart returns 503 while verified retailer data is unavailable.

@@ -21,5 +21,15 @@ test('HTTP validation and application startup', async () => {
     const unauthenticated = await fetch(base + '/api/auth/me');
     assert.equal(unauthenticated.status, 401);
 
+    const unavailable = await fetch(base + '/api/quickcart', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ items: '2 apples' })
+    });
+    assert.equal(unavailable.status, 503);
+    const body = await unavailable.json();
+    assert.match(body.error, /no retailer prices/i);
+    assert.deepEqual(Object.keys(body), ['error']);
+
   } finally { server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); }
 });

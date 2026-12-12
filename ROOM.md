@@ -46,6 +46,8 @@ sittings.
 | N-009 | Test the analysis path with a stubbed AI call | One AI route covered without network or keys | M | open |
 | N-010 | Test the 404 and error shape | Unknown route and thrown handler return consistent JSON | S | open |
 
+| N-011 | Remove production demo data | Removed simulated price quotes and fallback analysis from the runtime. | S | in review |
+
 ### Ideas without a shape yet
 
 Turn one of these into a board row before starting it.

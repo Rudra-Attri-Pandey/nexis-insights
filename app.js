@@ -389,74 +389,11 @@ document.addEventListener('DOMContentLoaded', () => {
     if (token) headers['Authorization'] = `Bearer ${token}`;
 
     try {
-      let data;
-      try {
-        const response = await fetch('/api/analyze', {
-          method: 'POST',
-          headers,
-          body: JSON.stringify({ text })
-        });
-
-        if (!response.ok) throw new Error('API error or server offline');
-        data = await response.json();
-      } catch (err) {
-        console.warn('[Client] Server connection fallback, processing locally:', err);
-        let title = 'Selected Product';
-        let detectedPriceNum = 7499;
-        let category = 'PC Hardware & Electronics';
-        let stores = ['Amazon', 'Flipkart', 'MDComputers', 'Vedant Computers'];
-
-        const lowerText = text.toLowerCase();
-        if (lowerText.includes('mx-master') || lowerText.includes('mx master') || lowerText.includes('logitech')) {
-          title = 'Logitech MX Master 3S Wireless Mouse';
-          detectedPriceNum = 7499;
-          category = 'PC Hardware & Accessories';
-          stores = ['Amazon', 'Flipkart', 'MDComputers', 'Croma'];
-        } else if (lowerText.includes('ryzen') || lowerText.includes('intel') || lowerText.includes('cpu') || lowerText.includes('gpu')) {
-          title = 'High Performance PC Component';
-          detectedPriceNum = 18499;
-          category = 'PC Components';
-          stores = ['MDComputers', 'Vedant Computers', 'PrimeABGB', 'Amazon'];
-        } else if (lowerText.includes('shirt') || lowerText.includes('apparel') || lowerText.includes('myntra')) {
-          title = 'Premium Casual Apparel';
-          detectedPriceNum = 1299;
-          category = 'Fashion & Apparel';
-          stores = ['Myntra', 'Ajio', 'Tata CLiQ', 'Amazon Fashion'];
-        }
-
-        data = {
-          positive_pct: 78,
-          neutral_pct: 14,
-          negative_pct: 8,
-          pain_points: [
-            "Ergonomic thumb wheel sensitivity requires Logi Options+ setup",
-            "Slightly higher weight compared to standard travel mice"
-          ],
-          feature_requests: [
-            "Include Bolt USB receiver in standard retail box",
-            "Add magnetic quick-charging desk stand option"
-          ],
-          executive_summary: `Scraped product intelligence for <strong>${title}</strong> [Category: ${category}]. Detected live market price is ₹${detectedPriceNum.toLocaleString()}. Overall customer sentiment is 78% Positive with strong praise for quiet switches and ergonomic wrist comfort.`,
-          price_intelligence: {
-            detected_price: `₹${detectedPriceNum.toLocaleString()}`,
-            buy_recommendation: "BUY NOW",
-            reasoning: `Current detected price of ₹${detectedPriceNum.toLocaleString()} is competitive and near historical lowest level in ${category}.`,
-            price_trend_last_6_months: [
-              Math.round(detectedPriceNum * 1.14),
-              Math.round(detectedPriceNum * 1.10),
-              Math.round(detectedPriceNum * 1.06),
-              Math.round(detectedPriceNum * 1.02),
-              detectedPriceNum,
-              detectedPriceNum
-            ],
-            competitor_prices: [
-              { store: stores[0], price: `₹${detectedPriceNum.toLocaleString()}` },
-              { store: stores[1], price: `₹${(detectedPriceNum + 200).toLocaleString()}` },
-              { store: stores[2], price: `₹${(detectedPriceNum - 150).toLocaleString()}` }
-            ]
-          }
-        };
-      }
+      const response = await fetch('/api/analyze', {
+        method: 'POST', headers, body: JSON.stringify({ text })
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || 'Feedback analysis is unavailable.');
 
       // Calculate real line/comment count
       const lineCount = text.split('\n').filter(l => l.trim().length > 0).length || 1;
@@ -464,18 +401,18 @@ document.addEventListener('DOMContentLoaded', () => {
       const statPositiveEl = document.getElementById('stat-positive');
 
       if (statParsedEl) statParsedEl.textContent = lineCount;
-      if (statPositiveEl) statPositiveEl.textContent = `${data.positive_pct}%`;
+      if (statPositiveEl) statPositiveEl.textContent = Number.isFinite(data.positive_pct) ? data.positive_pct + '%' : '—';
 
       // Render Results
       resultsContent.classList.remove('hidden');
 
-      valPos.textContent = `${data.positive_pct}%`;
-      valNeu.textContent = `${data.neutral_pct}%`;
-      valNeg.textContent = `${data.negative_pct}%`;
+      valPos.textContent = Number.isFinite(data.positive_pct) ? data.positive_pct + '%' : '—';
+      valNeu.textContent = Number.isFinite(data.neutral_pct) ? data.neutral_pct + '%' : '—';
+      valNeg.textContent = Number.isFinite(data.negative_pct) ? data.negative_pct + '%' : '—';
       
-      barPos.style.width = `${data.positive_pct}%`;
-      barNeu.style.width = `${data.neutral_pct}%`;
-      barNeg.style.width = `${data.negative_pct}%`;
+      barPos.style.width = (data.positive_pct ?? 0) + '%';
+      barNeu.style.width = (data.neutral_pct ?? 0) + '%';
+      barNeg.style.width = (data.negative_pct ?? 0) + '%';
 
       listPain.innerHTML = '';
       if(data.pain_points) data.pain_points.forEach(pt => {
@@ -521,33 +458,6 @@ document.addEventListener('DOMContentLoaded', () => {
           });
         }
         
-        try {
-          const ctx = document.getElementById('priceTrendChart').getContext('2d');
-          if(window.priceChart) window.priceChart.destroy();
-          window.priceChart = new Chart(ctx, {
-            type: 'line',
-            data: {
-              labels: ['M1', 'M2', 'M3', 'M4', 'M5', 'Now'],
-              datasets: [{
-                label: 'Price Trend',
-                data: data.price_intelligence.price_trend_last_6_months || [100, 120, 110, 140, 130, 125],
-                borderColor: '#97BB3E',
-                backgroundColor: 'rgba(151, 187, 62, 0.15)',
-                borderWidth: 2.5,
-                fill: true,
-                tension: 0.4
-              }]
-            },
-            options: {
-              responsive: true,
-              plugins: { legend: { display: false } },
-              scales: { 
-                y: { grid: { color: 'rgba(151, 187, 62, 0.1)' }, ticks: { color: '#E2E8F0' } },
-                x: { grid: { display: false }, ticks: { color: '#E2E8F0' } }
-              }
-            }
-          });
-        } catch(e) { console.error('Chart error', e); }
       } else if (priceIntelCard) {
         priceIntelCard.classList.add('hidden');
       }
@@ -689,12 +599,14 @@ document.addEventListener('DOMContentLoaded', () => {
           headers,
           body: JSON.stringify({ items, region, bankCard: bankCard || (customDiscount ? bankCard : ''), priority: qcPriority })
         });
-        if (!response.ok) throw new Error('API error');
         data = await response.json();
+        if (!response.ok) throw new Error(data.error || 'Live QuickCart prices are unavailable.');
       } catch (err) {
-        console.warn('[QuickCart] Server fallback, generating locally:', err);
-        const itemLines = items.split(/[,\n;]+/).map(s => s.trim()).filter(s => s.length > 1);
-        data = generateLocalQuickCartData(itemLines, region, bankCard, customDiscount);
+        qcCompareBtn.disabled = false;
+        qcCompareBtn.textContent = 'Compare Prices Across Platforms';
+        qcResultsPanel?.classList.add('hidden');
+        if (qcStatusBadge) qcStatusBadge.textContent = err.message;
+        return;
       }
 
       // Render results
@@ -708,132 +620,6 @@ document.addEventListener('DOMContentLoaded', () => {
         qcStatusBadge.style.color = '#97BB3E';
       }
     });
-  }
-
-  // Local fallback data generator with Global & Indian Support
-  function generateLocalQuickCartData(itemLines, region, bankCard, customDiscount) {
-    const isGlobal = region === 'US' || region === 'UK' || region === 'GLOBAL';
-    const currencySym = region === 'US' ? '$' : (region === 'UK' ? '£' : (region === 'IN' ? '₹' : '$'));
-    const baseMult = region === 'IN' ? 1 : 0.015;
-
-    const commonGroceries = {
-      'milk': { name: isGlobal ? 'Whole Organic Milk 1L' : 'Amul Taaza Milk 1L', base: isGlobal ? 3.49 : 68 },
-      'onion': { name: isGlobal ? 'Fresh Yellow Onions 2lbs' : 'Fresh Red Onions 1kg', base: isGlobal ? 2.29 : 42 },
-      'noodles': { name: isGlobal ? 'Ramen Noodles Pack 300g' : 'Maggi 2-Min Noodles 280g', base: isGlobal ? 2.99 : 56 },
-      'oil': { name: isGlobal ? 'Extra Virgin Olive Oil 500ml' : 'Fortune Sunflower Oil 1L', base: isGlobal ? 8.99 : 155 },
-      'butter': { name: isGlobal ? 'Kerrygold Pure Irish Butter' : 'Amul Butter 500g', base: isGlobal ? 4.99 : 280 },
-      'bread': { name: isGlobal ? 'Whole Wheat Artisan Bread' : 'Harvest Gold White Bread', base: isGlobal ? 3.19 : 45 },
-      'rice': { name: isGlobal ? 'Premium Basmati Rice 2lb' : 'India Gate Basmati Rice 1kg', base: isGlobal ? 5.49 : 195 },
-      'eggs': { name: isGlobal ? 'Grade A Large Eggs 12-ct' : 'Farm Fresh Eggs (12 pcs)', base: isGlobal ? 3.99 : 84 }
-    };
-
-    const parsedItems = itemLines.map(line => {
-      const lowerLine = line.toLowerCase();
-      let matched = null;
-      for (const [key, val] of Object.entries(commonGroceries)) {
-        if (lowerLine.includes(key)) { matched = val; break; }
-      }
-      const qtyMatch = line.match(/(\d+)/); 
-      const qty = qtyMatch ? parseInt(qtyMatch[1]) : 1;
-      const basePrice = matched ? matched.base : (isGlobal ? (Math.floor(Math.random() * 8) + 2) : (Math.floor(Math.random() * 120) + 30));
-      const itemName = matched ? matched.name : line.charAt(0).toUpperCase() + line.slice(1);
-
-      return {
-        name: itemName, qty: Math.min(qty, 5), unit: isGlobal ? 'pack' : 'pcs',
-        prices: {
-          instacart: Number((basePrice * 1.05).toFixed(2)),
-          amazonfresh: Number((basePrice * 0.98).toFixed(2)),
-          dashmart: Number((basePrice * 1.02).toFixed(2)),
-          gopuff: Number((basePrice * 1.08).toFixed(2)),
-          blinkit: Number((basePrice * 1.02).toFixed(2)),
-          zepto: Number((basePrice * 0.99).toFixed(2)),
-          instamart: Number((basePrice * 1.01).toFixed(2)),
-          bigbasket: Number((basePrice * 0.97).toFixed(2))
-        },
-        stock: {
-          instacart: 'in_stock', amazonfresh: 'in_stock', dashmart: 'in_stock', gopuff: 'limited',
-          blinkit: 'in_stock', zepto: 'in_stock', instamart: 'in_stock', bigbasket: 'in_stock'
-        }
-      };
-    });
-
-    const activePlatforms = isGlobal ? ['amazonfresh', 'dashmart', 'instacart', 'gopuff'] : ['zepto', 'blinkit', 'instamart', 'bigbasket'];
-    const etas = isGlobal ? { amazonfresh: 25, dashmart: 15, instacart: 35, gopuff: 18 } : { zepto: 8, blinkit: 12, instamart: 16, bigbasket: 35 };
-    const handling = isGlobal ? { amazonfresh: 1.99, dashmart: 2.49, instacart: 3.99, gopuff: 1.49 } : { zepto: 5, blinkit: 6, instamart: 7, bigbasket: 4 };
-    const delivery = isGlobal ? { amazonfresh: 3.99, dashmart: 2.99, instacart: 4.99, gopuff: 2.99 } : { zepto: 29, blinkit: 25, instamart: 22, bigbasket: 30 };
-    const totals = {};
-
-    activePlatforms.forEach(p => {
-      const base = parsedItems.reduce((sum, item) => sum + (item.prices[p] * item.qty), 0);
-      totals[p] = { 
-        base: Number(base.toFixed(2)), 
-        handling: handling[p], 
-        delivery: delivery[p], 
-        surge: 0, 
-        total: Number((base + handling[p] + delivery[p]).toFixed(2)) 
-      };
-    });
-
-    const sorted = Object.entries(totals).sort((a, b) => a[1].total - b[1].total);
-    const cheapestP = sorted[0][0];
-    const fastestP = isGlobal ? 'dashmart' : 'zepto';
-
-    let bankDiscountAmt = 0;
-    let bankOfferStr = '';
-    const discountRates = { 
-      Chase: 0.10, Amex: 0.10, Citi: 0.05, BofA: 0.08, HSBC: 0.07, Revolut: 0.05,
-      HDFC: 0.10, ICICI: 0.07, SBI: isGlobal ? 5 : 50, Axis: 0.08, Kotak: 0.05 
-    };
-
-    if (customDiscount && parseInt(customDiscount) > 0) {
-      bankDiscountAmt = Number((totals[cheapestP].total * (parseInt(customDiscount) / 100)).toFixed(2));
-      bankOfferStr = `${customDiscount}% Custom Discount`;
-    } else if (bankCard && discountRates[bankCard] !== undefined) {
-      const d = discountRates[bankCard];
-      if (d < 1) {
-        bankDiscountAmt = Number((totals[cheapestP].total * d).toFixed(2));
-        bankOfferStr = `${Math.round(d * 100)}% off via ${bankCard} Card`;
-      } else {
-        bankDiscountAmt = d;
-        bankOfferStr = `Flat ${currencySym}${d} off via ${bankCard} Card`;
-      }
-    }
-
-    const splitP1 = sorted[0][0];
-    const splitP2 = sorted[1][0];
-    const splitItems1 = parsedItems.slice(0, Math.ceil(parsedItems.length * 0.65)).map(i => `${i.name} x${i.qty}`);
-    const splitItems2 = parsedItems.slice(Math.ceil(parsedItems.length * 0.65)).map(i => `${i.name} x${i.qty}`);
-    const splitTotal = Number((totals[cheapestP].total * 0.88).toFixed(2));
-
-    return {
-      currency_symbol: currencySym,
-      parsed_items: parsedItems,
-      best_options: {
-        cheapest: {
-          platform: cheapestP.charAt(0).toUpperCase() + cheapestP.slice(1),
-          total: Number((totals[cheapestP].total - bankDiscountAmt).toFixed(2)),
-          eta_mins: etas[cheapestP],
-          breakdown: { ...totals[cheapestP], bank_discount: bankDiscountAmt },
-          bank_offer: bankOfferStr
-        },
-        fastest: {
-          platform: fastestP.charAt(0).toUpperCase() + fastestP.slice(1),
-          total: totals[fastestP].total,
-          eta_mins: etas[fastestP],
-          breakdown: { ...totals[fastestP], bank_discount: 0 }
-        },
-        split_cart: {
-          platforms: [splitP1.charAt(0).toUpperCase() + splitP1.slice(1), splitP2.charAt(0).toUpperCase() + splitP2.slice(1)],
-          items_split: {
-            [splitP1.charAt(0).toUpperCase() + splitP1.slice(1)]: splitItems1,
-            [splitP2.charAt(0).toUpperCase() + splitP2.slice(1)]: splitItems2.length > 0 ? splitItems2 : ['Remaining items']
-          },
-          total: splitTotal,
-          savings: Number((totals[cheapestP].total - splitTotal + bankDiscountAmt).toFixed(2)),
-          combined_eta_mins: Math.max(etas[splitP1], etas[splitP2]) + 2
-        }
-      }
-    };
   }
 
   // Render Quick Cart Results

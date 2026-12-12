@@ -259,24 +259,23 @@
             <div class="glass-panel price-intel-card" id="price-intel-card">
               <div style="display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid var(--border-light); padding-bottom: 1rem;">
                 <h3 style="color: #FFFFFF; margin: 0; font-family: var(--font-display);">💰 Category Price Intelligence</h3>
-                <div id="buy-recommendation" class="tag" style="background: var(--palette-lime); color: #020817; padding: 6px 16px; border-radius: var(--radius-xl); font-weight: bold;">WAIT</div>
+                <div id="buy-recommendation" class="tag" style="background: var(--palette-lime); color: #020817; padding: 6px 16px; border-radius: var(--radius-xl); font-weight: bold;">—</div>
               </div>
               
               <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 2rem;" class="price-grid">
                 <div style="display: flex; flex-direction: column; gap: 16px;">
-                  <span style="color: var(--text-muted); font-size: 14px;">Detected Live Market Price</span>
-                  <h2 id="detected-price" style="font-size: 2.5rem; color: #FFFFFF; margin: 0;">₹0</h2>
+                  <span style="color: var(--text-muted); font-size: 14px;">Price observed on submitted page</span>
+                  <h2 id="detected-price" style="font-size: 2.5rem; color: #FFFFFF; margin: 0;">—</h2>
                   <p id="price-reasoning" style="color: var(--text-muted); line-height: 1.6;">...</p>
                   
-                  <h4 style="color: #FFFFFF; margin-bottom: 0.5rem;">Competitor Retail Outlets</h4>
+                  <h4 style="color: #FFFFFF; margin-bottom: 0.5rem;">Verified competitor quotes</h4>
                   <ul id="competitor-list" style="list-style: none; padding: 0; margin: 0; display: flex; flex-direction: column; gap: 8px;">
                     <!-- JS Injected -->
                   </ul>
                 </div>
                 
                 <div class="glass-panel" style="padding: 1.5rem; background: rgba(0, 20, 55, 0.4);">
-                  <h4 style="color: #FFFFFF; text-align: center; margin-bottom: 1rem;">6-Month Historical Price Trend</h4>
-                  <canvas id="priceTrendChart"></canvas>
+                  <h4 style="color: #FFFFFF; text-align: center; margin-bottom: 1rem;">Historical prices unavailable</h4>
                 </div>
               </div>
             </div>

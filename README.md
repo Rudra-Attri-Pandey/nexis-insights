@@ -109,3 +109,5 @@ Distributed under the MIT License. Built with ❤️ for real-world problem solv
 
 ## Demo data note
 Demo mode — your data lives in temporary storage and resets when the server restarts or redeploys. Connect a persistent database (e.g. Supabase Postgres) for production.
+
+Price analysis displays prices observed on the submitted page. QuickCart returns 503 while verified retailer data is unavailable.

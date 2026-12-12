@@ -16,11 +16,23 @@ Nexis Insights is a real-time universal product feedback analyzer. It processes 
 git clone https://github.com/Rudra-Attri-Pandey/nexis-insights.git
 cd nexis-insights
 npm install
-npm run dev
-# Open http://localhost:3005
+# JWT_SECRET is required; OMNIROUTE_API_KEY is optional for AI routes.
+JWT_SECRET=change-me npm start
+# Open http://localhost:3000
 
 # Live app: https://02productfeedbackanalyzer.vercel.app
 ```
+
+`JWT_SECRET` must be set or the server refuses to start. Without
+`OMNIROUTE_API_KEY`, the UI and stored history work while `/api/analyze` and
+`/api/quickcart` return 503.
+
+## Verify
+```bash
+node --test test/api.test.cjs
+```
+
+The test boots the app on a random port and needs no network or AI keys.
 
 ## Input/Output
 - **Input:** Customer feedback text, product URLs, retailer data

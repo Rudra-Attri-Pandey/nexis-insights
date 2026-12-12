@@ -1,0 +1,26 @@
+# Nexis Insights
+
+> Nexis Insights is an Express 5 web app (MIT) that analyzes product feedback and prices: it classifies sentiment, extracts themes and pain points, and compares prices across retailers. Storage is embedded sql.js or optional Supabase Postgres. AI features use an OpenAI-compatible gateway and return 503 when no key is set.
+
+Run locally with Node 22: `npm install`, set `JWT_SECRET`, then `npm start`,
+and open http://localhost:3000. `JWT_SECRET` is required at startup;
+`OMNIROUTE_API_KEY` is optional for AI routes. Verify with
+`node --test test/api.test.cjs`; there is no `npm test` script yet.
+
+## Docs
+
+- [README](https://raw.githubusercontent.com/Rudra-Attri-Pandey/nexis-insights/main/README.md): features, setup, environment and demo limits
+- [SKILL.md](https://raw.githubusercontent.com/Rudra-Attri-Pandey/nexis-insights/main/SKILL.md): capabilities, invocation, API surface and stack
+- [AGENTS.md](https://raw.githubusercontent.com/Rudra-Attri-Pandey/nexis-insights/main/AGENTS.md): repo rules, layout and commands for coding agents
+- [ROOM.md](https://raw.githubusercontent.com/Rudra-Attri-Pandey/nexis-insights/main/ROOM.md): shared board - current state, open tasks, claim protocol
+- [CONTRIBUTING.md](https://raw.githubusercontent.com/Rudra-Attri-Pandey/nexis-insights/main/CONTRIBUTING.md): contribution and PR expectations
+- [SECURITY.md](https://raw.githubusercontent.com/Rudra-Attri-Pandey/nexis-insights/main/SECURITY.md): vulnerability reporting and data rules
+- [RELEASING.md](https://raw.githubusercontent.com/Rudra-Attri-Pandey/nexis-insights/main/RELEASING.md): release readiness checklist
+- [CHANGELOG.md](https://raw.githubusercontent.com/Rudra-Attri-Pandey/nexis-insights/main/CHANGELOG.md): unreleased changes and known limitations
+- [API regression test](https://raw.githubusercontent.com/Rudra-Attri-Pandey/nexis-insights/main/test/api.test.cjs): the current test suite
+
+## Optional
+
+- [CLAUDE.md](https://raw.githubusercontent.com/Rudra-Attri-Pandey/nexis-insights/main/CLAUDE.md): Claude Code entry point
+- [GEMINI.md](https://raw.githubusercontent.com/Rudra-Attri-Pandey/nexis-insights/main/GEMINI.md): Gemini CLI and Antigravity entry point
+- [License](https://raw.githubusercontent.com/Rudra-Attri-Pandey/nexis-insights/main/LICENSE): MIT

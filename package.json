@@ -1,4 +1,4 @@
-﻿{
+{
     "name":  "@voidreformer/nexis-insights",
     "version":  "1.0.0",
     "description":  "Universal Product Feedback \u0026 Multi-Category Price Intelligence Engine powered by NVIDIA Nemotron 3 Ultra 550B \u0026 WASM SQLite",

@@ -1,3 +1,4 @@
+const firebaseAuth = require('./firebase-auth');
 const express = require('express');
 const cors = require('cors');
 const dotenv = require('dotenv');
@@ -49,10 +50,15 @@ app.use((req, res, next) => {
   next();
 });
 
+
+app.use((req,res,next)=>{let p;try{p=decodeURIComponent(req.path);}catch{return res.sendStatus(400);}return /(^|\/)(firebase-auth|firebase-token)\.js$|account-schema\.sql$/i.test(p)?res.sendStatus(404):next();});
+firebaseAuth.install(app,{requireAccount:req=>!['/health','/api/health','/styles.css','/app.js','/logo.svg','/logo.jpg','/logo.png','/favicon.ico'].includes(req.path),storageReady:require('./supabase').storageReady});
+app.use('/auth',(_req,res)=>res.sendStatus(404));
+app.use('/api/auth',(req,res,next)=>firebaseAuth.enabled&&req.method==='POST'?res.status(410).json({error:'Use Google sign-in instead.'}):next());
 app.use(express.static(__dirname, { dotfiles: 'deny', index: 'index.html' }));
 
 const JWT_SECRET = process.env.JWT_SECRET;
-if (!JWT_SECRET) {
+if (!firebaseAuth.enabled && !JWT_SECRET) {
   console.error('[Security] FATAL: JWT_SECRET environment variable must be set. Refusing to start.');
   process.exit(1);
 }
@@ -67,6 +73,7 @@ app.use(async (req, res, next) => {
 });
 
 function authenticateToken(req, res, next) {
+  if(firebaseAuth.enabled)return req.user?next():res.sendStatus(401);
   const authHeader = req.headers['authorization'];
   const token = authHeader && authHeader.split(' ')[1];
   if (!token) return next();
@@ -78,6 +85,7 @@ function authenticateToken(req, res, next) {
 }
 
 function requireAuth(req, res, next) {
+  if(firebaseAuth.enabled)return req.user?next():res.sendStatus(401);
   const authHeader = req.headers['authorization'];
   const token = authHeader && authHeader.split(' ')[1];
   if (!token) return res.status(401).json({ error: 'Authentication token required' });
@@ -290,7 +298,7 @@ app.post('/api/auth/login', async (req, res) => {
 
 app.get('/api/auth/me', requireAuth, async (req, res) => {
   try {
-    const user = await db.findUserById(req.user.id);
+    const user = firebaseAuth.enabled ? req.user : await db.findUserById(req.user.id);
     if (!user) return res.status(404).json({ error: 'User not found' });
     res.json({ user });
   } catch (err) {

@@ -25,6 +25,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
   // Auth & View state
   let currentUser = null;
+  let firebaseMode = false;
   let isRegisterMode = false;
 
   const userProfileBtn = document.getElementById('user-profile-btn');
@@ -90,6 +91,8 @@ document.addEventListener('DOMContentLoaded', () => {
   }
 
   async function checkAuth() {
+    try {const r=await fetch('/auth/session',{cache:'no-store'});const s=await r.json();if(s.mode==='firebase'){firebaseMode=true;removeToken();if(!s.signedIn){location.replace('/auth/login');return;}const me=await fetch('/api/auth/me');if(me.ok){currentUser=(await me.json()).user;updateUserUI(currentUser);}return;}}catch(e){}
+
     const token = getToken();
     if (!token) {
       updateUserUI(null);
@@ -127,7 +130,8 @@ document.addEventListener('DOMContentLoaded', () => {
   }
 
   // Auth Modal Toggles
-  userProfileBtn.addEventListener('click', () => {
+  userProfileBtn.addEventListener('click', async () => {
+    if(firebaseMode){const r=await fetch('/auth/logout',{method:'POST'});if(r.ok)location.replace('/auth/login');return;}
     if (currentUser) {
       if (confirm(`Logout from ${currentUser.name}?`)) {
         removeToken();

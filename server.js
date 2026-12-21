@@ -43,7 +43,9 @@ app.use((req, res, next) => {
 // no separate public/ dir to isolate. Block sensitive files before serving
 // anything, and never serve dotfiles (which covers .env, .git, etc.).
 app.use((req, res, next) => {
-  if (/(\.env$|\.db$|\.db-journal$|\.log$|\.git|server\.js$|supabase\.js$|db\.js$|package.*\.json$|vercel\.json$|render\.yaml$|dockerfile$|docker-compose\.yml$|\.npmrc$)/i.test(req.path)) {
+  let p;
+  try { p = decodeURIComponent(req.path); } catch { return res.sendStatus(400); }
+  if (/(\.env$|\.db$|\.db-journal$|\.log$|\.git|server\.js$|supabase\.js$|db\.js$|package.*\.json$|vercel\.json$|render\.yaml$|dockerfile$|docker-compose\.yml$|\.npmrc$)/i.test(p)) {
     return res.status(404).send('Not found');
   }
   next();
@@ -53,9 +55,12 @@ app.use(express.static(__dirname, { dotfiles: 'deny', index: 'index.html' }));
 
 const JWT_SECRET = process.env.JWT_SECRET;
 if (!JWT_SECRET) {
-  console.error('[Security] FATAL: JWT_SECRET environment variable must be set. Refusing to start.');
-  process.exit(1);
+  console.warn('[Security] WARNING: JWT_SECRET environment variable is not set. Auth routes will return 503 until configured.');
 }
+
+app.get('/health', (_req, res) => {
+  res.json({ ok: true, store: db.storeMode(), authConfigured: Boolean(JWT_SECRET) });
+});
 
 app.use(async (req, res, next) => {
   try {
@@ -78,6 +83,7 @@ function authenticateToken(req, res, next) {
 }
 
 function requireAuth(req, res, next) {
+  if (!JWT_SECRET) return res.status(503).json({ error: 'Authentication service is not configured (missing JWT_SECRET)' });
   const authHeader = req.headers['authorization'];
   const token = authHeader && authHeader.split(' ')[1];
   if (!token) return res.status(401).json({ error: 'Authentication token required' });
@@ -238,6 +244,7 @@ function extractProductMetadata($, url, fullText) {
 
 // AUTH ROUTES
 app.post('/api/auth/register', async (req, res) => {
+  if (!JWT_SECRET) return res.status(503).json({ error: 'Authentication service is not configured (missing JWT_SECRET)' });
   try {
     const { name, email, password } = req.body;
     if (!name || !email || !password) {
@@ -263,6 +270,7 @@ app.post('/api/auth/register', async (req, res) => {
 });
 
 app.post('/api/auth/login', async (req, res) => {
+  if (!JWT_SECRET) return res.status(503).json({ error: 'Authentication service is not configured (missing JWT_SECRET)' });
   try {
     const { email, password } = req.body;
     if (!email || !password) {
@@ -300,10 +308,9 @@ app.get('/api/auth/me', requireAuth, async (req, res) => {
 });
 
 // HISTORY ROUTES
-app.get('/api/history', authenticateToken, async (req, res) => {
+app.get('/api/history', requireAuth, async (req, res) => {
   try {
-    const userId = req.user ? req.user.id : null;
-    const history = await db.getUserHistory(userId);
+    const history = await db.getUserHistory(req.user.id);
     res.json({ history });
   } catch (err) {
     console.error('History fetch error:', err);
@@ -373,7 +380,7 @@ async function assertPublicUrl(rawUrl) {
 }
 
 // ANALYSIS ROUTE WITH UNIVERSAL MULTI-CATEGORY PRICE INTELLIGENCE
-app.post('/api/analyze', authenticateToken, async (req, res) => {
+app.post('/api/analyze', requireAuth, async (req, res) => {
   if (!AI_ENABLED) {
     return res.status(503).json({ error: 'AI service is not configured. Set OMNIROUTE_API_KEY.' });
   }
@@ -503,7 +510,7 @@ app.post('/api/analyze', authenticateToken, async (req, res) => {
 });
 
 // QUICK-COMMERCE CART INTELLIGENCE ROUTE (GLOBAL & INDIAN)
-app.post('/api/quickcart', authenticateToken, (req, res) => {
+app.post('/api/quickcart', requireAuth, (req, res) => {
   const { items } = req.body;
   if (typeof items !== 'string' || !items.trim() || items.length > 8000) {
     return res.status(400).json({ error: 'A grocery item list of at most 8000 characters is required.' });
@@ -558,7 +565,7 @@ function cosineSimilarity(vecA, vecB) {
 }
 
 // RAG Indexing Endpoint: Vectorizes and persists feedback entries
-app.post('/api/rag/index-feedback', authenticateToken, async (req, res) => {
+app.post('/api/rag/index-feedback', requireAuth, async (req, res) => {
   try {
     const { feedback_text, source_tag = 'Batch Upload' } = req.body;
     if (!feedback_text || typeof feedback_text !== 'string') {
@@ -599,7 +606,7 @@ app.post('/api/rag/index-feedback', authenticateToken, async (req, res) => {
 });
 
 // RAG Q&A Query Endpoint: Semantic Search + NVIDIA LLM Grounded Answer
-app.post('/api/rag/query', authenticateToken, async (req, res) => {
+app.post('/api/rag/query', requireAuth, async (req, res) => {
   try {
     const { query, top_k = 5 } = req.body;
     if (!query || typeof query !== 'string') {
@@ -697,7 +704,7 @@ USER QUESTION:
 });
 
 // RAG Stats Endpoint
-app.get('/api/rag/stats', authenticateToken, async (req, res) => {
+app.get('/api/rag/stats', requireAuth, async (req, res) => {
   try {
     const userId = req.user ? req.user.id : 'anonymous';
     const allVectors = await db.getUserVectors(userId);

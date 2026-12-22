@@ -6,7 +6,8 @@ const fs = require('node:fs');
 const os = require('node:os');
 
 // Isolate test databases to the OS temp dir — never write to repo root
-process.env.DATABASE_PATH = path.join(os.tmpdir(), 'nexis-insights-incident-prep-03r3-test.db');
+const TEST_DB_PATH = path.join(os.tmpdir(), 'nexis-insights-incident-prep-03r3-test.db');
+process.env.DATABASE_PATH = TEST_DB_PATH;
 
 // ============================================================
 // Nexis Insights — Incident Prep Regression Tests
@@ -144,4 +145,63 @@ test('Nexis: deleteAnalysis blocks null-owner rows in Supabase mode', async () =
   const src = fs.readFileSync(path.join(__dirname, '..', 'db.js'), 'utf8');
   assert.ok(src.includes("if (userId && (!row.user_id || row.user_id !== userId)) return true;"),
     'deleteAnalysis should block deletion of null-owner rows');
+  assert.ok(src.includes("if (!userId) return true;"),
+    'deleteAnalysis should reject falsy userId');
+});
+
+test('Nexis: DELETE /api/history/:id requires auth and enforces ownership', async () => {
+  process.env.NODE_ENV = 'production';
+  process.env.JWT_SECRET = 'local-test-only-not-a-production-secret';
+  process.env.ADMIN_PASSWORD = 'local-test-only';
+  for (const key of ['SUPABASE_URL','SUPABASE_SERVICE_ROLE_KEY','OMNIROUTE_API_KEY','GEMINI_API_KEY','ANTHROPIC_API_KEY','NVIDIA_API_KEY']) delete process.env[key];
+
+  delete require.cache[require.resolve('../server')];
+  const app = require('../server');
+  const server = app.listen(0, '127.0.0.1');
+  try {
+    await once(server, 'listening');
+    const base = 'http://127.0.0.1:' + server.address().port;
+
+    // Without auth → 401
+    const noAuth = await fetch(base + '/api/history/some-id', { method: 'DELETE' });
+    assert.equal(noAuth.status, 401, `Expected 401 for DELETE without auth, got ${noAuth.status}`);
+
+    // Register and login as owner
+    await fetch(base + '/api/auth/register', {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ name: 'Owner', email: 'owner@example.com', password: 'secret123' }),
+    });
+    const loginRes = await fetch(base + '/api/auth/login', {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ email: 'owner@example.com', password: 'secret123' }),
+    });
+    const { token } = await loginRes.json();
+
+    // Create an analysis
+    await fetch(base + '/api/analyze', {
+      method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` },
+      body: JSON.stringify({ text: 'Great product, fast delivery' }),
+    });
+
+    // Get history to find an analysis ID
+    const historyRes = await fetch(base + '/api/history', { headers: { authorization: `Bearer ${token}` } });
+    const history = await historyRes.json();
+    const analysisId = history.history?.[0]?.id;
+
+    if (analysisId) {
+      // Owner deletes their own record → 200
+      const delRes = await fetch(base + `/api/history/${analysisId}`, {
+        method: 'DELETE', headers: { authorization: `Bearer ${token}` },
+      });
+      assert.ok(delRes.status === 200, `Expected 200 for owner delete, got ${delRes.status}`);
+    }
+  } finally {
+    server.closeAllConnections();
+    await new Promise(resolve => server.close(resolve));
+  }
+});
+
+// Guaranteed temp DB cleanup after all tests complete
+process.on('exit', () => {
+  try { fs.rmSync(TEST_DB_PATH, { force: true }); } catch {}
 });

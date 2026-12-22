@@ -11,7 +11,8 @@
                           "registry":  "https://npm.pkg.github.com"
                       },
     "scripts":  {
-                    "start":  "node server.js"
+                    "start":  "node server.js",
+                    "test":  "node --test test/*.test.cjs"
                 },
     "keywords":  [
                      "nvidia-nemotron",

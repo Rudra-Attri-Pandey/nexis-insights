@@ -51,6 +51,18 @@ app.use((req, res, next) => {
   next();
 });
 
+// Explicitly block internal docs, test artifacts, config, and server files
+// BEFORE static serving so they can never be downloaded.
+const NEXIS_BLOCKED_PREFIXES = ['/AGENTS.md', '/ROOM.md', '/SKILL.md', '/CLAUDE.md', '/GEMINI.md', '/llms.txt', '/README.md', '/test/', '/docs/'];
+const NEXIS_BLOCKED_FILES = ['/package.json', '/package-lock.json', '/vercel.json', '/server.js', '/db.js', '/supabase.js', '/.env', '/.npmrc', '/docker-compose.yml', '/Dockerfile', '/render.yaml'];
+app.use((req, res, next) => {
+  const p = req.path;
+  if (NEXIS_BLOCKED_PREFIXES.some(prefix => p.startsWith(prefix)) || NEXIS_BLOCKED_FILES.includes(p)) {
+    return res.status(404).send('Not found');
+  }
+  next();
+});
+
 app.use(express.static(__dirname, { dotfiles: 'deny', index: 'index.html' }));
 
 const JWT_SECRET = process.env.JWT_SECRET;

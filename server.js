@@ -6,6 +6,7 @@ const axios = require('axios');
 const cheerio = require('cheerio');
 const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
+const path = require('path');
 const dns = require('dns').promises;
 const db = require('./db');
 
@@ -39,31 +40,47 @@ app.use((req, res, next) => {
   next();
 });
 
-// SECURITY: index.html/app.js/styles.css live at the project root, so there is
-// no separate public/ dir to isolate. Block sensitive files before serving
-// anything, and never serve dotfiles (which covers .env, .git, etc.).
+// SECURITY: Replace express.static(__dirname) with an explicit public asset
+// allowlist. Decode + lowercase request paths and block internal docs, tests,
+// config, and server files (including encoded/double-encoded/case variants).
+const NEXIS_PUBLIC_ASSETS = new Map([
+  ['/', ['index.html', 'text/html']],
+  ['/index.html', ['index.html', 'text/html']],
+  ['/styles.css', ['styles.css', 'text/css']],
+  ['/app.js', ['app.js', 'application/javascript']],
+  ['/figma-sds/index.css', ['figma-sds/index.css', 'text/css']],
+  ['/figma-sds/reset.css', ['figma-sds/reset.css', 'text/css']],
+  ['/figma-sds/responsive.css', ['figma-sds/responsive.css', 'text/css']],
+  ['/figma-sds/theme.css', ['figma-sds/theme.css', 'text/css']],
+  ['/figma-sds/icons.css', ['figma-sds/icons.css', 'text/css']],
+  ['/figma-sds/ui/compositions/cards/cards.css', ['figma-sds/ui/compositions/Cards/cards.css', 'text/css']],
+  ['/figma-sds/ui/primitives/tag/tag.css', ['figma-sds/ui/primitives/Tag/tag.css', 'text/css']],
+]);
+const NEXIS_BLOCKED_PREFIXES = ['/agents.md', '/room.md', '/skill.md', '/claude.md', '/gemini.md', '/llms.txt', '/readme.md', '/test/', '/docs/'];
+const NEXIS_BLOCKED_FILES = ['/package.json', '/package-lock.json', '/vercel.json', '/server.js', '/db.js', '/supabase.js', '/.env', '/.npmrc', '/docker-compose.yml', '/dockerfile', '/render.yaml'];
 app.use((req, res, next) => {
-  let p;
-  try { p = decodeURIComponent(req.path); } catch { return res.sendStatus(400); }
-  if (/(\.env$|\.db$|\.db-journal$|\.log$|\.git|server\.js$|supabase\.js$|db\.js$|package.*\.json$|vercel\.json$|render\.yaml$|dockerfile$|docker-compose\.yml$|\.npmrc$)/i.test(p)) {
+  if (req.path.startsWith('/api') || req.path === '/health') return next();
+  if (req.method !== 'GET' && req.method !== 'HEAD') return res.status(404).send('Not found');
+  let p = req.path;
+  for (let i = 0; i < 3; i++) {
+    let decoded;
+    try { decoded = decodeURIComponent(p); } catch { return res.sendStatus(400); }
+    if (decoded === p) break;
+    p = decoded;
+  }
+  const lower = p.toLowerCase();
+  if (/(\.env$|\.db$|\.db-journal$|\.log$|\.git|server\.js$|supabase\.js$|db\.js$|package.*\.json$|vercel\.json$|render\.yaml$|dockerfile$|docker-compose\.yml$|\.npmrc$)/i.test(lower)
+      || NEXIS_BLOCKED_PREFIXES.some(prefix => lower.startsWith(prefix))
+      || NEXIS_BLOCKED_FILES.includes(lower)) {
     return res.status(404).send('Not found');
   }
-  next();
-});
-
-// Explicitly block internal docs, test artifacts, config, and server files
-// BEFORE static serving so they can never be downloaded.
-const NEXIS_BLOCKED_PREFIXES = ['/AGENTS.md', '/ROOM.md', '/SKILL.md', '/CLAUDE.md', '/GEMINI.md', '/llms.txt', '/README.md', '/test/', '/docs/'];
-const NEXIS_BLOCKED_FILES = ['/package.json', '/package-lock.json', '/vercel.json', '/server.js', '/db.js', '/supabase.js', '/.env', '/.npmrc', '/docker-compose.yml', '/Dockerfile', '/render.yaml'];
-app.use((req, res, next) => {
-  const p = req.path;
-  if (NEXIS_BLOCKED_PREFIXES.some(prefix => p.startsWith(prefix)) || NEXIS_BLOCKED_FILES.includes(p)) {
-    return res.status(404).send('Not found');
+  const asset = NEXIS_PUBLIC_ASSETS.get(lower);
+  if (asset) {
+    res.setHeader('Content-Type', asset[1]);
+    return res.sendFile(path.join(__dirname, asset[0]));
   }
-  next();
+  return res.status(404).send('Not found');
 });
-
-app.use(express.static(__dirname, { dotfiles: 'deny', index: 'index.html' }));
 
 const JWT_SECRET = process.env.JWT_SECRET;
 if (!JWT_SECRET) {
@@ -333,7 +350,8 @@ app.get('/api/history', requireAuth, async (req, res) => {
 app.delete('/api/history/:id', requireAuth, async (req, res) => {
   try {
     const { id } = req.params;
-    await db.deleteAnalysis(id, req.user.id);
+    const deleted = await db.deleteAnalysis(id, req.user.id);
+    if (!deleted) return res.status(404).json({ error: 'Item not found' });
     res.json({ success: true, message: 'Item deleted' });
   } catch (err) {
     console.error('Delete error:', err);

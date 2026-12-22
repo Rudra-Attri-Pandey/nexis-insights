@@ -55,8 +55,17 @@ test('Nexis: URL-encoded static guard blocks sensitive files', async () => {
 
     // Blocked sensitive paths (non-encoded, since Express decodes req.path)
     const blockedPaths = ['/server.js', '/supabase.js', '/db.js', '/.env', '/.git/config'];
-    // URL-encoded variants that must also be blocked
-    const encodedPaths = ['/%73erver.js', '/%2eserver.js', '/%2573erver.js'];
+    const encodedPaths = [
+      '/%73erver.js',
+      '/%2eserver.js',
+      '/%2573erver.js',
+      '/agents.md',
+      '/%41GENTS.md',
+      '/%74est/api.test.cjs',
+      '/%64ocs/JOURNAL.md',
+      '/%76ercel.json',
+      '/figma-sds/App.tsx',
+    ];
     for (const p of [...blockedPaths, ...encodedPaths]) {
       const res = await fetch(base + p);
       assert.equal(res.status, 404, `Expected 404 for ${p}, got ${res.status}`);
@@ -141,60 +150,103 @@ test('Nexis: /health returns 200 with storageTier and authConfigured', async () 
   }
 });
 
-test('Nexis: deleteAnalysis blocks null-owner rows in Supabase mode', async () => {
-  const src = fs.readFileSync(path.join(__dirname, '..', 'db.js'), 'utf8');
-  assert.ok(src.includes("if (userId && (!row.user_id || row.user_id !== userId)) return true;"),
-    'deleteAnalysis should block deletion of null-owner rows');
-  assert.ok(src.includes("if (!userId) return true;"),
-    'deleteAnalysis should reject falsy userId');
+test('Nexis: deleteAnalysis blocks null-owner rows, cross-user, and falsy userId in Supabase mode', async () => {
+  const sb = require('../supabase');
+  const origCfg = sb.sbConfigured;
+  const origGet = sb.sbGet;
+  const origDel = sb.sbDelete;
+  const deletedIds = [];
+  const sbRows = {
+    'sb-alice': { id: 'sb-alice', user_id: 'uid-alice' },
+    'sb-bob': { id: 'sb-bob', user_id: 'uid-bob' },
+    'sb-null': { id: 'sb-null', user_id: null },
+  };
+  try {
+    sb.sbConfigured = () => true;
+    sb.sbGet = async (_t, id) => sbRows[id] || null;
+    sb.sbDelete = async (_t, id) => { deletedIds.push(id); return true; };
+    delete require.cache[require.resolve('../db')];
+    const dbSb = require('../db');
+    assert.equal(await dbSb.deleteAnalysis('sb-alice', null), false);
+    assert.equal(await dbSb.deleteAnalysis('sb-alice', ''), false);
+    assert.equal(await dbSb.deleteAnalysis('sb-bob', 'uid-alice'), false);
+    assert.equal(await dbSb.deleteAnalysis('sb-null', 'uid-alice'), false);
+    assert.equal(await dbSb.deleteAnalysis('missing', 'uid-alice'), false);
+    assert.equal(await dbSb.deleteAnalysis('sb-alice', 'uid-alice'), true);
+    assert.deepEqual(deletedIds, ['sb-alice']);
+  } finally {
+    sb.sbConfigured = origCfg;
+    sb.sbGet = origGet;
+    sb.sbDelete = origDel;
+    delete require.cache[require.resolve('../db')];
+  }
 });
 
-test('Nexis: DELETE /api/history/:id requires auth and enforces ownership', async () => {
+test('Nexis: DELETE /api/history/:id requires auth and enforces ownership deterministically', async () => {
   process.env.NODE_ENV = 'production';
   process.env.JWT_SECRET = 'local-test-only-not-a-production-secret';
   process.env.ADMIN_PASSWORD = 'local-test-only';
   for (const key of ['SUPABASE_URL','SUPABASE_SERVICE_ROLE_KEY','OMNIROUTE_API_KEY','GEMINI_API_KEY','ANTHROPIC_API_KEY','NVIDIA_API_KEY']) delete process.env[key];
 
   delete require.cache[require.resolve('../server')];
+  delete require.cache[require.resolve('../db')];
   const app = require('../server');
+  const db = require('../db');
   const server = app.listen(0, '127.0.0.1');
   try {
     await once(server, 'listening');
     const base = 'http://127.0.0.1:' + server.address().port;
 
-    // Without auth → 401
     const noAuth = await fetch(base + '/api/history/some-id', { method: 'DELETE' });
-    assert.equal(noAuth.status, 401, `Expected 401 for DELETE without auth, got ${noAuth.status}`);
+    assert.equal(noAuth.status, 401);
 
-    // Register and login as owner
-    await fetch(base + '/api/auth/register', {
+    const aliceReg = await fetch(base + '/api/auth/register', {
       method: 'POST', headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ name: 'Owner', email: 'owner@example.com', password: 'secret123' }),
+      body: JSON.stringify({ name: 'Alice', email: 'alice-del@example.com', password: 'secret123' }),
     });
-    const loginRes = await fetch(base + '/api/auth/login', {
+    assert.equal(aliceReg.status, 200);
+    const { token: aliceToken, user: aliceUser } = await aliceReg.json();
+
+    const bobReg = await fetch(base + '/api/auth/register', {
       method: 'POST', headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ email: 'owner@example.com', password: 'secret123' }),
+      body: JSON.stringify({ name: 'Bob', email: 'bob-del@example.com', password: 'secret123' }),
     });
-    const { token } = await loginRes.json();
+    assert.equal(bobReg.status, 200);
+    const { token: bobToken, user: bobUser } = await bobReg.json();
 
-    // Create an analysis
-    await fetch(base + '/api/analyze', {
-      method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` },
-      body: JSON.stringify({ text: 'Great product, fast delivery' }),
+    // Seed records directly (AI key unset → /api/analyze returns 503)
+    const aliceRec = await db.saveAnalysis(aliceUser.id, 'Alice feedback', { executive_summary: 'Alice' });
+    const bobRec = await db.saveAnalysis(bobUser.id, 'Bob feedback', { executive_summary: 'Bob' });
+    const nullRec = await db.saveAnalysis(null, 'Orphan feedback', { executive_summary: 'Orphan' });
+
+    const delCross = await fetch(base + `/api/history/${bobRec.id}`, {
+      method: 'DELETE', headers: { authorization: `Bearer ${aliceToken}` },
     });
+    assert.equal(delCross.status, 404);
 
-    // Get history to find an analysis ID
-    const historyRes = await fetch(base + '/api/history', { headers: { authorization: `Bearer ${token}` } });
-    const history = await historyRes.json();
-    const analysisId = history.history?.[0]?.id;
+    const delNull = await fetch(base + `/api/history/${nullRec.id}`, {
+      method: 'DELETE', headers: { authorization: `Bearer ${aliceToken}` },
+    });
+    assert.equal(delNull.status, 404);
 
-    if (analysisId) {
-      // Owner deletes their own record → 200
-      const delRes = await fetch(base + `/api/history/${analysisId}`, {
-        method: 'DELETE', headers: { authorization: `Bearer ${token}` },
-      });
-      assert.ok(delRes.status === 200, `Expected 200 for owner delete, got ${delRes.status}`);
-    }
+    const delMissing = await fetch(base + '/api/history/does-not-exist-id', {
+      method: 'DELETE', headers: { authorization: `Bearer ${aliceToken}` },
+    });
+    assert.equal(delMissing.status, 404);
+
+    const allRows = await db.getUserHistory(null);
+    assert.ok(allRows.some(r => r.id === bobRec.id), 'Bob record must remain after rejected cross-delete');
+    assert.ok(allRows.some(r => r.id === nullRec.id), 'Null-owner record must remain after rejected delete');
+
+    const delOwn = await fetch(base + `/api/history/${aliceRec.id}`, {
+      method: 'DELETE', headers: { authorization: `Bearer ${aliceToken}` },
+    });
+    assert.equal(delOwn.status, 200);
+
+    const delBob = await fetch(base + `/api/history/${bobRec.id}`, {
+      method: 'DELETE', headers: { authorization: `Bearer ${bobToken}` },
+    });
+    assert.equal(delBob.status, 200);
   } finally {
     server.closeAllConnections();
     await new Promise(resolve => server.close(resolve));

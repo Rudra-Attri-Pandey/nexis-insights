@@ -54,11 +54,14 @@ test('Nexis: URL-encoded static guard blocks sensitive files', async () => {
     const base = 'http://127.0.0.1:' + server.address().port;
 
     // Blocked sensitive paths (non-encoded, since Express decodes req.path)
-    const blockedPaths = ['/server.js', '/supabase.js', '/db.js', '/.env', '/.git/config'];
+    const blockedPaths = ['/server.js', '/supabase.js', '/db.js', '/firebase-auth.js', '/firebase-token.js', '/account-schema.sql', '/FIREBASE-AUTH-ROLLOUT.md', '/.env', '/.git/config'];
     const encodedPaths = [
       '/%73erver.js',
       '/%2eserver.js',
       '/%2573erver.js',
+      '/%66irebase-auth.js',
+      '/%2566irebase-token.js',
+      '/%41ccount-schema.sql',
       '/agents.md',
       '/%41GENTS.md',
       '/%74est/api.test.cjs',

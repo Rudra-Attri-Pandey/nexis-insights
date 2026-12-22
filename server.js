@@ -1,3 +1,4 @@
+const firebaseAuth = require('./firebase-auth');
 const express = require('express');
 const cors = require('cors');
 const dotenv = require('dotenv');
@@ -57,23 +58,56 @@ const NEXIS_PUBLIC_ASSETS = new Map([
   ['/figma-sds/ui/primitives/tag/tag.css', ['figma-sds/ui/primitives/Tag/tag.css', 'text/css']],
 ]);
 const NEXIS_BLOCKED_PREFIXES = ['/agents.md', '/room.md', '/skill.md', '/claude.md', '/gemini.md', '/llms.txt', '/readme.md', '/test/', '/docs/'];
-const NEXIS_BLOCKED_FILES = ['/package.json', '/package-lock.json', '/vercel.json', '/server.js', '/db.js', '/supabase.js', '/.env', '/.npmrc', '/docker-compose.yml', '/dockerfile', '/render.yaml'];
-app.use((req, res, next) => {
-  if (req.path.startsWith('/api') || req.path === '/health') return next();
-  if (req.method !== 'GET' && req.method !== 'HEAD') return res.status(404).send('Not found');
-  let p = req.path;
+const NEXIS_BLOCKED_FILES = ['/package.json', '/package-lock.json', '/vercel.json', '/server.js', '/db.js', '/supabase.js', '/firebase-auth.js', '/firebase-token.js', '/account-schema.sql', '/firebase-auth-rollout.md', '/.env', '/.npmrc', '/docker-compose.yml', '/dockerfile', '/render.yaml'];
+const NEXIS_PUBLIC_AUTH_SKIP = new Set([
+  '/health', '/api/health', '/styles.css', '/app.js',
+  '/logo.svg', '/logo.jpg', '/logo.png', '/favicon.ico',
+  '/figma-sds/index.css', '/figma-sds/reset.css', '/figma-sds/responsive.css',
+  '/figma-sds/theme.css', '/figma-sds/icons.css',
+  '/figma-sds/ui/compositions/cards/cards.css',
+  '/figma-sds/ui/primitives/tag/tag.css',
+]);
+function decodeAndLowerPath(rawPath) {
+  let p = rawPath;
   for (let i = 0; i < 3; i++) {
     let decoded;
-    try { decoded = decodeURIComponent(p); } catch { return res.sendStatus(400); }
+    try { decoded = decodeURIComponent(p); } catch { return null; }
     if (decoded === p) break;
     p = decoded;
   }
-  const lower = p.toLowerCase();
-  if (/(\.env$|\.db$|\.db-journal$|\.log$|\.git|server\.js$|supabase\.js$|db\.js$|package.*\.json$|vercel\.json$|render\.yaml$|dockerfile$|docker-compose\.yml$|\.npmrc$)/i.test(lower)
-      || NEXIS_BLOCKED_PREFIXES.some(prefix => lower.startsWith(prefix))
-      || NEXIS_BLOCKED_FILES.includes(lower)) {
-    return res.status(404).send('Not found');
-  }
+  return p.toLowerCase();
+}
+function isBlockedNexisPath(lower) {
+  return /(\.env$|\.db$|\.db-journal$|\.log$|\.git|server\.js$|supabase\.js$|db\.js$|firebase-auth\.js$|firebase-token\.js$|account-schema\.sql$|firebase-auth-rollout\.md$|package.*\.json$|vercel\.json$|render\.yaml$|dockerfile$|docker-compose\.yml$|\.npmrc$)/i.test(lower)
+    || NEXIS_BLOCKED_PREFIXES.some(prefix => lower.startsWith(prefix))
+    || NEXIS_BLOCKED_FILES.includes(lower);
+}
+app.use((req, res, next) => {
+  const lower = decodeAndLowerPath(req.path);
+  if (lower === null) return res.sendStatus(400);
+  if (isBlockedNexisPath(lower)) return res.status(404).send('Not found');
+  next();
+});
+firebaseAuth.install(app, {
+  requireAccount: req => {
+    const lower = decodeAndLowerPath(req.path);
+    if (lower === null) return true;
+    if (lower === '/auth' || (lower.startsWith('/auth/') && !lower.includes('..'))) return false;
+    return !NEXIS_PUBLIC_AUTH_SKIP.has(lower);
+  },
+  storageReady: require('./supabase').storageReady,
+});
+app.use('/auth', (_req, res) => res.status(404).json({ error: 'Not found' }));
+app.use('/api/auth', (req, res, next) => (
+  firebaseAuth.enabled && req.method === 'POST'
+    ? res.status(410).json({ error: 'Use Google sign-in instead.' })
+    : next()
+));
+app.use((req, res, next) => {
+  if (req.path.startsWith('/api') || req.path === '/health') return next();
+  if (req.method !== 'GET' && req.method !== 'HEAD') return res.status(404).send('Not found');
+  const lower = decodeAndLowerPath(req.path);
+  if (lower === null) return res.sendStatus(400);
   const asset = NEXIS_PUBLIC_ASSETS.get(lower);
   if (asset) {
     res.setHeader('Content-Type', asset[1]);
@@ -83,12 +117,12 @@ app.use((req, res, next) => {
 });
 
 const JWT_SECRET = process.env.JWT_SECRET;
-if (!JWT_SECRET) {
+if (!firebaseAuth.enabled && !JWT_SECRET) {
   console.warn('[Security] WARNING: JWT_SECRET environment variable is not set. Auth routes will return 503 until configured.');
 }
 
 app.get('/health', (_req, res) => {
-  res.json({ ok: true, store: db.storageTier(), authConfigured: Boolean(JWT_SECRET) });
+  res.json({ ok: true, store: db.storageTier(), authConfigured: firebaseAuth.enabled ? firebaseAuth.configured : Boolean(JWT_SECRET) });
 });
 
 app.use(async (req, res, next) => {
@@ -101,6 +135,7 @@ app.use(async (req, res, next) => {
 });
 
 function authenticateToken(req, res, next) {
+  if (firebaseAuth.enabled) return req.user ? next() : res.status(401).json({ error: 'Sign in with Google to continue.' });
   const authHeader = req.headers['authorization'];
   const token = authHeader && authHeader.split(' ')[1];
   if (!token) return next();
@@ -112,6 +147,7 @@ function authenticateToken(req, res, next) {
 }
 
 function requireAuth(req, res, next) {
+  if (firebaseAuth.enabled) return req.user ? next() : res.status(401).json({ error: 'Sign in with Google to continue.' });
   if (!JWT_SECRET) return res.status(503).json({ error: 'Authentication service is not configured (missing JWT_SECRET)' });
   const authHeader = req.headers['authorization'];
   const token = authHeader && authHeader.split(' ')[1];
@@ -327,7 +363,7 @@ app.post('/api/auth/login', async (req, res) => {
 
 app.get('/api/auth/me', requireAuth, async (req, res) => {
   try {
-    const user = await db.findUserById(req.user.id);
+    const user = firebaseAuth.enabled ? req.user : await db.findUserById(req.user.id);
     if (!user) return res.status(404).json({ error: 'User not found' });
     res.json({ user });
   } catch (err) {

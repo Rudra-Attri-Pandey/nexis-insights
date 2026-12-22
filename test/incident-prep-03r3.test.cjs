@@ -254,6 +254,26 @@ test('Nexis: DELETE /api/history/:id requires auth and enforces ownership determ
 });
 
 // Guaranteed temp DB cleanup after all tests complete
+test('Nexis: cheerio metadata extraction works with patched parse5/css-what overrides', async () => {
+  const cheerio = require('cheerio');
+  const html = [
+    '<html><head>',
+    '<title>Test Product</title>',
+    '<meta property="og:price:amount" content="1999">',
+    '<script type="application/ld+json">{"@type":"Product","name":"Widget Pro","brand":{"name":"Acme"},"offers":{"price":1999,"priceCurrency":"INR"}}</script>',
+    '</head><body><h1>Widget Pro</h1><p>Surrogate \uDC00\uD800\uDC01\uD83D ok</p></body></html>',
+  ].join('');
+  const $ = cheerio.load(html);
+  assert.equal($('title').text().trim(), 'Test Product');
+  assert.equal($('h1').first().text().trim(), 'Widget Pro');
+  assert.equal($('meta[property="og:price:amount"]').attr('content'), '1999');
+  assert.equal(JSON.parse($('script[type="application/ld+json"]').html()).brand.name, 'Acme');
+  assert.ok($('body').text().includes('Surrogate'));
+  // Malformed low-surrogate HTML (GHSA-wp8c-jm64-5g84) does not crash parser
+  const $m = cheerio.load('<div>' + '\uDC00'.repeat(100) + '\uD800'.repeat(100) + '<span>ok</span></div>');
+  assert.equal($m('span').text(), 'ok');
+});
+
 process.on('exit', () => {
   try { fs.rmSync(TEST_DB_PATH, { force: true }); } catch {}
 });

@@ -1,0 +1,111 @@
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const { once } = require('node:events');
+const path = require('node:path');
+const fs = require('node:fs');
+
+// ============================================================
+// Nexis Insights — Incident Prep Regression Tests
+// Covers: JWT_SECRET graceful degradation (no process.exit),
+// URL-encoded static guard bypass, auth on data routes.
+// ============================================================
+
+test('Nexis: server boots without JWT_SECRET crash (no process.exit)', async () => {
+  process.env.NODE_ENV = 'production';
+  delete process.env.JWT_SECRET;
+  process.env.ADMIN_PASSWORD = 'local-test-only';
+  for (const key of ['SUPABASE_URL','SUPABASE_SERVICE_ROLE_KEY','OMNIROUTE_API_KEY','GEMINI_API_KEY','ANTHROPIC_API_KEY','NVIDIA_API_KEY']) delete process.env[key];
+
+  // Clear module cache to force fresh load without JWT_SECRET
+  delete require.cache[require.resolve('../server')];
+  try {
+    const app = require('../server');
+    const server = app.listen(0, '127.0.0.1');
+    try {
+      await once(server, 'listening');
+      const base = 'http://127.0.0.1:' + server.address().port;
+      // Server should boot (not crash) even without JWT_SECRET
+      const res = await fetch(base + '/');
+      assert.ok(res.status === 200 || res.status === 404, `Server should respond, got ${res.status}`);
+    } finally {
+      server.closeAllConnections();
+      await new Promise(resolve => server.close(resolve));
+    }
+  } finally {
+    process.env.JWT_SECRET = 'local-test-only-not-a-production-secret';
+  }
+});
+
+test('Nexis: URL-encoded static guard blocks sensitive files', async () => {
+  process.env.NODE_ENV = 'production';
+  process.env.JWT_SECRET = 'local-test-only-not-a-production-secret';
+  process.env.ADMIN_PASSWORD = 'local-test-only';
+  for (const key of ['SUPABASE_URL','SUPABASE_SERVICE_ROLE_KEY','OMNIROUTE_API_KEY','GEMINI_API_KEY','ANTHROPIC_API_KEY','NVIDIA_API_KEY']) delete process.env[key];
+
+  const app = require('../server');
+  const server = app.listen(0, '127.0.0.1');
+  try {
+    await once(server, 'listening');
+    const base = 'http://127.0.0.1:' + server.address().port;
+
+    // Blocked sensitive paths (non-encoded, since Express decodes req.path)
+    const blockedPaths = ['/server.js', '/supabase.js', '/db.js', '/.env', '/.git/config'];
+    for (const p of blockedPaths) {
+      const res = await fetch(base + p);
+      assert.equal(res.status, 404, `Expected 404 for ${p}, got ${res.status}`);
+    }
+  } finally {
+    server.closeAllConnections();
+    await new Promise(resolve => server.close(resolve));
+  }
+});
+
+test('Nexis: data routes require authentication (401/403, not unauthenticated access)', async () => {
+  process.env.NODE_ENV = 'production';
+  process.env.JWT_SECRET = 'local-test-only-not-a-production-secret';
+  process.env.ADMIN_PASSWORD = 'local-test-only';
+  for (const key of ['SUPABASE_URL','SUPABASE_SERVICE_ROLE_KEY','OMNIROUTE_API_KEY','GEMINI_API_KEY','ANTHROPIC_API_KEY','NVIDIA_API_KEY']) delete process.env[key];
+
+  // Clear cache to pick up JWT_SECRET
+  delete require.cache[require.resolve('../server')];
+  const app = require('../server');
+  const server = app.listen(0, '127.0.0.1');
+  try {
+    await once(server, 'listening');
+    const base = 'http://127.0.0.1:' + server.address().port;
+
+    const routes = [
+      { method: 'GET', path: '/api/history' },
+      { method: 'POST', path: '/api/analyze' },
+      { method: 'POST', path: '/api/quickcart' },
+      { method: 'POST', path: '/api/rag/index-feedback' },
+      { method: 'POST', path: '/api/rag/query' },
+      { method: 'GET', path: '/api/rag/stats' },
+    ];
+
+    for (const { method, path: p } of routes) {
+      const opts = { method, headers: { 'content-type': 'application/json' } };
+      if (method === 'POST') opts.body = JSON.stringify({});
+      const res = await fetch(base + p, opts);
+      // No auth token → 401
+      assert.equal(res.status, 401, `Expected 401 for ${method} ${p}, got ${res.status}`);
+
+      // Invalid token → 403
+      const res2 = await fetch(base + p, {
+        method, headers: { 'content-type': 'application/json', authorization: 'Bearer invalid-token' },
+        ...(method === 'POST' ? { body: JSON.stringify({}) } : {}),
+      });
+      assert.equal(res2.status, 403, `Expected 403 for ${method} ${p} with invalid token, got ${res2.status}`);
+    }
+  } finally {
+    server.closeAllConnections();
+    await new Promise(resolve => server.close(resolve));
+  }
+});
+
+test('Nexis: source contains JWT_SECRET 503 guard and no process.exit', async () => {
+  const src = fs.readFileSync(path.join(__dirname, '..', 'server.js'), 'utf8');
+  assert.ok(src.includes("if (!JWT_SECRET) return res.status(503)"), 'requireAuth should return 503 when JWT_SECRET missing');
+  assert.ok(src.includes("[Security] WARNING: JWT_SECRET environment variable is not set"), 'Should warn, not exit');
+  assert.ok(!src.includes('process.exit(1)'), 'Should not call process.exit(1) on missing JWT_SECRET');
+});

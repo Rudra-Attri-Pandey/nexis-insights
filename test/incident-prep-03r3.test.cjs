@@ -3,6 +3,10 @@ const assert = require('node:assert/strict');
 const { once } = require('node:events');
 const path = require('node:path');
 const fs = require('node:fs');
+const os = require('node:os');
+
+// Isolate test databases to the OS temp dir — never write to repo root
+process.env.DATABASE_PATH = path.join(os.tmpdir(), 'nexis-insights-incident-prep-03r3-test.db');
 
 // ============================================================
 // Nexis Insights — Incident Prep Regression Tests
@@ -50,7 +54,9 @@ test('Nexis: URL-encoded static guard blocks sensitive files', async () => {
 
     // Blocked sensitive paths (non-encoded, since Express decodes req.path)
     const blockedPaths = ['/server.js', '/supabase.js', '/db.js', '/.env', '/.git/config'];
-    for (const p of blockedPaths) {
+    // URL-encoded variants that must also be blocked
+    const encodedPaths = ['/%73erver.js', '/%2eserver.js', '/%2573erver.js'];
+    for (const p of [...blockedPaths, ...encodedPaths]) {
       const res = await fetch(base + p);
       assert.equal(res.status, 404, `Expected 404 for ${p}, got ${res.status}`);
     }
@@ -108,4 +114,34 @@ test('Nexis: source contains JWT_SECRET 503 guard and no process.exit', async ()
   assert.ok(src.includes("if (!JWT_SECRET) return res.status(503)"), 'requireAuth should return 503 when JWT_SECRET missing');
   assert.ok(src.includes("[Security] WARNING: JWT_SECRET environment variable is not set"), 'Should warn, not exit');
   assert.ok(!src.includes('process.exit(1)'), 'Should not call process.exit(1) on missing JWT_SECRET');
+});
+
+test('Nexis: /health returns 200 with storageTier and authConfigured', async () => {
+  process.env.NODE_ENV = 'production';
+  process.env.JWT_SECRET = 'local-test-only-not-a-production-secret';
+  process.env.ADMIN_PASSWORD = 'local-test-only';
+  for (const key of ['SUPABASE_URL','SUPABASE_SERVICE_ROLE_KEY','OMNIROUTE_API_KEY','GEMINI_API_KEY','ANTHROPIC_API_KEY','NVIDIA_API_KEY']) delete process.env[key];
+
+  const app = require('../server');
+  const server = app.listen(0, '127.0.0.1');
+  try {
+    await once(server, 'listening');
+    const base = 'http://127.0.0.1:' + server.address().port;
+
+    const res = await fetch(base + '/health');
+    assert.equal(res.status, 200, `Expected 200 for /health, got ${res.status}`);
+    const body = await res.json();
+    assert.equal(body.ok, true);
+    assert.equal(typeof body.store, 'string');
+    assert.equal(body.authConfigured, true);
+  } finally {
+    server.closeAllConnections();
+    await new Promise(resolve => server.close(resolve));
+  }
+});
+
+test('Nexis: deleteAnalysis blocks null-owner rows in Supabase mode', async () => {
+  const src = fs.readFileSync(path.join(__dirname, '..', 'db.js'), 'utf8');
+  assert.ok(src.includes("if (userId && (!row.user_id || row.user_id !== userId)) return true;"),
+    'deleteAnalysis should block deletion of null-owner rows');
 });

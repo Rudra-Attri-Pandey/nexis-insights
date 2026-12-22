@@ -59,7 +59,7 @@ if (!JWT_SECRET) {
 }
 
 app.get('/health', (_req, res) => {
-  res.json({ ok: true, store: db.storeMode(), authConfigured: Boolean(JWT_SECRET) });
+  res.json({ ok: true, store: db.storageTier(), authConfigured: Boolean(JWT_SECRET) });
 });
 
 app.use(async (req, res, next) => {

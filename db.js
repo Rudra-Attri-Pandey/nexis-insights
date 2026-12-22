@@ -280,7 +280,7 @@ async function deleteAnalysis(id, userId) {
   if (sbConfigured()) {
     const row = await sbGet(T_ANALYSES, id);
     if (!row) return true;
-    if (userId && row.user_id && row.user_id !== userId) return true;
+    if (userId && (!row.user_id || row.user_id !== userId)) return true;
     await sbDelete(T_ANALYSES, id);
     return true;
   }

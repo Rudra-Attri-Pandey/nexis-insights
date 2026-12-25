@@ -1,7 +1,7 @@
 const initSqlJs = require('sql.js');
 const fs = require('fs');
 const path = require('path');
-const { v4: uuidv4 } = require('uuid');
+const { randomUUID: uuidv4 } = require('node:crypto');
 const { sbConfigured, sbInsert, sbList, sbGet, sbDelete } = require('./supabase');
 
 // Supabase PostgREST tables (production persistence, snake_case columns).
@@ -277,27 +277,26 @@ async function getUserHistory(userId) {
 }
 
 async function deleteAnalysis(id, userId) {
+  if (!userId) return false;
   if (sbConfigured()) {
     const row = await sbGet(T_ANALYSES, id);
-    if (!row) return true;
-    if (userId && row.user_id && row.user_id !== userId) return true;
+    if (!row) return false;
+    if (!row.user_id || row.user_id !== userId) return false;
     await sbDelete(T_ANALYSES, id);
     return true;
   }
 
-  if (db) {
-    try {
-      if (userId) {
-        db.run('DELETE FROM feedback_analyses WHERE id = ? AND user_id = ?', [id, userId]);
-      } else {
-        db.run('DELETE FROM feedback_analyses WHERE id = ?', [id]);
-      }
-      saveDb();
-    } catch(err) {
-      console.error('[Database] deleteAnalysis error:', err.message);
-    }
+  if (!db) return false;
+  try {
+    const existing = db.exec('SELECT id FROM feedback_analyses WHERE id = ? AND user_id = ?', [id, userId]);
+    if (!existing.length || !existing[0].values.length) return false;
+    db.run('DELETE FROM feedback_analyses WHERE id = ? AND user_id = ?', [id, userId]);
+    saveDb();
+    return true;
+  } catch(err) {
+    console.error('[Database] deleteAnalysis error:', err.message);
+    return false;
   }
-  return true;
 }
 
 // RAG Vector Operations

@@ -1,11 +1,13 @@
+﻿const firebaseAuth = require('./firebase-auth');
 const express = require('express');
 const cors = require('cors');
 const dotenv = require('dotenv');
 const { OpenAI } = require('openai');
 const axios = require('axios');
-const cheerio = require('cheerio');
+const { extractTitle, extractFirstTag, extractMetaContent, extractJsonLd, extractAllJsonLd, extractJsonLdItems, unescapeHtml, parseProductSlugFromUrl, extractProductMetadata, isValidPriceValue, removeElements, getBodyText } = require('./html-meta');
 const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
+const path = require('path');
 const dns = require('dns').promises;
 const db = require('./db');
 
@@ -39,23 +41,89 @@ app.use((req, res, next) => {
   next();
 });
 
-// SECURITY: index.html/app.js/styles.css live at the project root, so there is
-// no separate public/ dir to isolate. Block sensitive files before serving
-// anything, and never serve dotfiles (which covers .env, .git, etc.).
-app.use((req, res, next) => {
-  if (/(\.env$|\.db$|\.db-journal$|\.log$|\.git|server\.js$|supabase\.js$|db\.js$|package.*\.json$|vercel\.json$|render\.yaml$|dockerfile$|docker-compose\.yml$|\.npmrc$)/i.test(req.path)) {
-    return res.status(404).send('Not found');
+// SECURITY: Replace express.static(__dirname) with an explicit public asset
+// allowlist. Decode + lowercase request paths and block internal docs, tests,
+// config, and server files (including encoded/double-encoded/case variants).
+const NEXIS_PUBLIC_ASSETS = new Map([
+  ['/', ['index.html', 'text/html']],
+  ['/index.html', ['index.html', 'text/html']],
+  ['/styles.css', ['styles.css', 'text/css']],
+  ['/app.js', ['app.js', 'application/javascript']],
+  ['/figma-sds/index.css', ['figma-sds/index.css', 'text/css']],
+  ['/figma-sds/reset.css', ['figma-sds/reset.css', 'text/css']],
+  ['/figma-sds/responsive.css', ['figma-sds/responsive.css', 'text/css']],
+  ['/figma-sds/theme.css', ['figma-sds/theme.css', 'text/css']],
+  ['/figma-sds/icons.css', ['figma-sds/icons.css', 'text/css']],
+  ['/figma-sds/ui/compositions/cards/cards.css', ['figma-sds/ui/compositions/Cards/cards.css', 'text/css']],
+  ['/figma-sds/ui/primitives/tag/tag.css', ['figma-sds/ui/primitives/Tag/tag.css', 'text/css']],
+]);
+const NEXIS_BLOCKED_PREFIXES = ['/agents.md', '/room.md', '/skill.md', '/claude.md', '/gemini.md', '/llms.txt', '/readme.md', '/test/', '/docs/'];
+const NEXIS_BLOCKED_FILES = ['/package.json', '/package-lock.json', '/vercel.json', '/server.js', '/db.js', '/supabase.js', '/firebase-auth.js', '/firebase-token.js', '/account-schema.sql', '/firebase-auth-rollout.md', '/.env', '/.npmrc', '/docker-compose.yml', '/dockerfile', '/render.yaml'];
+const NEXIS_PUBLIC_AUTH_SKIP = new Set([
+  '/health', '/api/health', '/styles.css', '/app.js',
+  '/logo.svg', '/logo.jpg', '/logo.png', '/favicon.ico',
+  '/figma-sds/index.css', '/figma-sds/reset.css', '/figma-sds/responsive.css',
+  '/figma-sds/theme.css', '/figma-sds/icons.css',
+  '/figma-sds/ui/compositions/cards/cards.css',
+  '/figma-sds/ui/primitives/tag/tag.css',
+]);
+function decodeAndLowerPath(rawPath) {
+  let p = rawPath;
+  for (let i = 0; i < 3; i++) {
+    let decoded;
+    try { decoded = decodeURIComponent(p); } catch { return null; }
+    if (decoded === p) break;
+    p = decoded;
   }
+  return p.toLowerCase();
+}
+function isBlockedNexisPath(lower) {
+  return /(\.env$|\.db$|\.db-journal$|\.log$|\.git|server\.js$|supabase\.js$|db\.js$|firebase-auth\.js$|firebase-token\.js$|account-schema\.sql$|firebase-auth-rollout\.md$|package.*\.json$|vercel\.json$|render\.yaml$|dockerfile$|docker-compose\.yml$|\.npmrc$)/i.test(lower)
+    || NEXIS_BLOCKED_PREFIXES.some(prefix => lower.startsWith(prefix))
+    || NEXIS_BLOCKED_FILES.includes(lower);
+}
+app.use((req, res, next) => {
+  const lower = decodeAndLowerPath(req.path);
+  if (lower === null) return res.sendStatus(400);
+  if (isBlockedNexisPath(lower)) return res.status(404).send('Not found');
   next();
 });
-
-app.use(express.static(__dirname, { dotfiles: 'deny', index: 'index.html' }));
+firebaseAuth.install(app, {
+  requireAccount: req => {
+    const lower = decodeAndLowerPath(req.path);
+    if (lower === null) return true;
+    if (lower === '/auth' || (lower.startsWith('/auth/') && !lower.includes('..'))) return false;
+    return !NEXIS_PUBLIC_AUTH_SKIP.has(lower);
+  },
+  storageReady: require('./supabase').storageReady,
+});
+app.use('/auth', (_req, res) => res.status(404).json({ error: 'Not found' }));
+app.use('/api/auth', (req, res, next) => (
+  firebaseAuth.enabled && req.method === 'POST'
+    ? res.status(410).json({ error: 'Use Google sign-in instead.' })
+    : next()
+));
+app.use((req, res, next) => {
+  if (req.path.startsWith('/api') || req.path === '/health') return next();
+  if (req.method !== 'GET' && req.method !== 'HEAD') return res.status(404).send('Not found');
+  const lower = decodeAndLowerPath(req.path);
+  if (lower === null) return res.sendStatus(400);
+  const asset = NEXIS_PUBLIC_ASSETS.get(lower);
+  if (asset) {
+    res.setHeader('Content-Type', asset[1]);
+    return res.sendFile(path.join(__dirname, asset[0]));
+  }
+  return res.status(404).send('Not found');
+});
 
 const JWT_SECRET = process.env.JWT_SECRET;
-if (!JWT_SECRET) {
-  console.error('[Security] FATAL: JWT_SECRET environment variable must be set. Refusing to start.');
-  process.exit(1);
+if (!firebaseAuth.enabled && !JWT_SECRET) {
+  console.warn('[Security] WARNING: JWT_SECRET environment variable is not set. Auth routes will return 503 until configured.');
 }
+
+app.get('/health', (_req, res) => {
+  res.json({ ok: true, store: db.storageTier(), authConfigured: firebaseAuth.enabled ? firebaseAuth.configured : Boolean(JWT_SECRET) });
+});
 
 app.use(async (req, res, next) => {
   try {
@@ -67,6 +135,7 @@ app.use(async (req, res, next) => {
 });
 
 function authenticateToken(req, res, next) {
+  if (firebaseAuth.enabled) return req.user ? next() : res.status(401).json({ error: 'Sign in with Google to continue.' });
   const authHeader = req.headers['authorization'];
   const token = authHeader && authHeader.split(' ')[1];
   if (!token) return next();
@@ -78,6 +147,8 @@ function authenticateToken(req, res, next) {
 }
 
 function requireAuth(req, res, next) {
+  if (firebaseAuth.enabled) return req.user ? next() : res.status(401).json({ error: 'Sign in with Google to continue.' });
+  if (!JWT_SECRET) return res.status(503).json({ error: 'Authentication service is not configured (missing JWT_SECRET)' });
   const authHeader = req.headers['authorization'];
   const token = authHeader && authHeader.split(' ')[1];
   if (!token) return res.status(401).json({ error: 'Authentication token required' });
@@ -160,84 +231,9 @@ function detectCategoryAndRetailers(title, url, text) {
   };
 }
 
-// URL Product Slug Parser for Amazon/Flipkart/Myntra/E-commerce links
-function parseProductSlugFromUrl(url) {
-  try {
-    const urlObj = new URL(url);
-    const pathname = urlObj.pathname;
-    const parts = pathname.split('/').filter(p => p.length > 2 && !['dp', 'gp', 'product', 'buy', 'p', 'itm', 'in'].includes(p));
-    if (parts.length > 0) {
-      let slug = parts[0];
-      let cleanTitle = slug.replace(/[-_]/g, ' ').trim();
-      if (cleanTitle.length > 3) {
-        return cleanTitle.charAt(0).toUpperCase() + cleanTitle.slice(1);
-      }
-    }
-  } catch(e) {}
-  return null;
-}
-
-// Universal Structured Metadata & Price Extractor
-function extractProductMetadata($, url, fullText) {
-  let productInfo = {
-    title: $ ? ($('title').text().trim() || $('h1').first().text().trim()) : null,
-    price: null,
-    currency: '₹',
-    brand: null
-  };
-
-  const slugTitle = parseProductSlugFromUrl(url);
-  if (slugTitle && (!productInfo.title || productInfo.title.toLowerCase().includes('amazon') || productInfo.title.length < 5)) {
-    productInfo.title = slugTitle;
-  }
-
-  if ($) {
-    // 1. JSON-LD Schema parsing
-    $('script[type="application/ld+json"]').each((_, el) => {
-      try {
-        const data = JSON.parse($(el).html());
-        const items = Array.isArray(data) ? data : [data];
-        for (const item of items) {
-          if (item['@type'] === 'Product' || item.offers) {
-            if (item.name) productInfo.title = item.name;
-            if (item.brand) productInfo.brand = typeof item.brand === 'object' ? item.brand.name : item.brand;
-            const offer = Array.isArray(item.offers) ? item.offers[0] : item.offers;
-            if (offer) {
-              if (offer.price) productInfo.price = offer.price;
-              if (offer.priceCurrency) productInfo.currency = offer.priceCurrency === 'INR' ? '₹' : (offer.priceCurrency === 'USD' ? '$' : offer.priceCurrency);
-            }
-          }
-        }
-      } catch(e) {}
-    });
-
-    // 2. OpenGraph / Twitter Meta Tags
-    if (!productInfo.price) {
-      const metaPrice = $('meta[property="og:price:amount"]').attr('content') || 
-                        $('meta[property="product:price:amount"]').attr('content') ||
-                        $('meta[name="price"]').attr('content');
-      if (metaPrice) productInfo.price = metaPrice;
-
-      const metaCurr = $('meta[property="og:price:currency"]').attr('content') || 
-                       $('meta[property="product:price:currency"]').attr('content');
-      if (metaCurr) productInfo.currency = metaCurr === 'INR' ? '₹' : (metaCurr === 'USD' ? '$' : metaCurr);
-    }
-
-    // 3. Regex Fallback
-    if (!productInfo.price && fullText) {
-      const priceRegex = /(?:₹|Rs\.?|INR|\$)\s?([\d,]{2,7})/i;
-      const match = fullText.match(priceRegex);
-      if (match && match[1]) {
-        productInfo.price = match[1].replace(/,/g, '');
-      }
-    }
-  }
-
-  return productInfo;
-}
-
 // AUTH ROUTES
 app.post('/api/auth/register', async (req, res) => {
+  if (!JWT_SECRET) return res.status(503).json({ error: 'Authentication service is not configured (missing JWT_SECRET)' });
   try {
     const { name, email, password } = req.body;
     if (!name || !email || !password) {
@@ -263,6 +259,7 @@ app.post('/api/auth/register', async (req, res) => {
 });
 
 app.post('/api/auth/login', async (req, res) => {
+  if (!JWT_SECRET) return res.status(503).json({ error: 'Authentication service is not configured (missing JWT_SECRET)' });
   try {
     const { email, password } = req.body;
     if (!email || !password) {
@@ -290,7 +287,7 @@ app.post('/api/auth/login', async (req, res) => {
 
 app.get('/api/auth/me', requireAuth, async (req, res) => {
   try {
-    const user = await db.findUserById(req.user.id);
+    const user = firebaseAuth.enabled ? req.user : await db.findUserById(req.user.id);
     if (!user) return res.status(404).json({ error: 'User not found' });
     res.json({ user });
   } catch (err) {
@@ -300,10 +297,9 @@ app.get('/api/auth/me', requireAuth, async (req, res) => {
 });
 
 // HISTORY ROUTES
-app.get('/api/history', authenticateToken, async (req, res) => {
+app.get('/api/history', requireAuth, async (req, res) => {
   try {
-    const userId = req.user ? req.user.id : null;
-    const history = await db.getUserHistory(userId);
+    const history = await db.getUserHistory(req.user.id);
     res.json({ history });
   } catch (err) {
     console.error('History fetch error:', err);
@@ -314,7 +310,8 @@ app.get('/api/history', authenticateToken, async (req, res) => {
 app.delete('/api/history/:id', requireAuth, async (req, res) => {
   try {
     const { id } = req.params;
-    await db.deleteAnalysis(id, req.user.id);
+    const deleted = await db.deleteAnalysis(id, req.user.id);
+    if (!deleted) return res.status(404).json({ error: 'Item not found' });
     res.json({ success: true, message: 'Item deleted' });
   } catch (err) {
     console.error('Delete error:', err);
@@ -373,7 +370,7 @@ async function assertPublicUrl(rawUrl) {
 }
 
 // ANALYSIS ROUTE WITH UNIVERSAL MULTI-CATEGORY PRICE INTELLIGENCE
-app.post('/api/analyze', authenticateToken, async (req, res) => {
+app.post('/api/analyze', requireAuth, async (req, res) => {
   if (!AI_ENABLED) {
     return res.status(503).json({ error: 'AI service is not configured. Set OMNIROUTE_API_KEY.' });
   }
@@ -411,28 +408,28 @@ app.post('/api/analyze', authenticateToken, async (req, res) => {
           maxBodyLength: 2 * 1024 * 1024
         });
 
-        const $ = cheerio.load(response.data);
-        const fullBodyText = $('body').text().replace(/\s+/g, ' ').trim();
+        const html = response.data;
+        const fullBodyText = getBodyText(html);
 
-        extractedMeta = extractProductMetadata($, fetchUrl, fullBodyText);
+        extractedMeta = extractProductMetadata(fetchUrl, html);
         categoryInfo = detectCategoryAndRetailers(extractedMeta.title, fetchUrl, fullBodyText);
 
         console.log(`[Scraper] Category: ${categoryInfo.category} | Meta:`, extractedMeta);
 
-        $('script, style, noscript, nav, footer, header').remove();
-        const scrapedText = $('body').text().replace(/\s+/g, ' ').trim();
+        const cleanedHtml = removeElements(html, ['script', 'style', 'noscript', 'nav', 'footer', 'header']);
+        const scrapedText = getBodyText(cleanedHtml);
 
         let metaHeader = `--- Live Web Scraping from ${fetchUrl} ---\n`;
         metaHeader += `Detected Category: ${categoryInfo.category}\n`;
         if (extractedMeta.title) metaHeader += `Detected Title: ${extractedMeta.title}\n`;
-        if (extractedMeta.price) metaHeader += `Detected Price: ${extractedMeta.currency}${extractedMeta.price}\n`;
+        if (isValidPriceValue(extractedMeta.price)) metaHeader += `Detected Price: ${extractedMeta.currency || ''}${extractedMeta.price}\n`;
         metaHeader += `Target Competitor Outlets: ${categoryInfo.stores.join(', ')}\n\n`;
 
         scrapedData.push(metaHeader + scrapedText.substring(0, 12000));
       } catch (scrapeErr) {
         console.error(`[Scraper] Notice: Scraping fallback for ${fetchUrl}:`, scrapeErr.message);
         const slugTitle = parseProductSlugFromUrl(fetchUrl);
-        extractedMeta = extractProductMetadata(null, fetchUrl, '');
+        extractedMeta = extractProductMetadata(fetchUrl, '');
         if (slugTitle && !extractedMeta.title) extractedMeta.title = slugTitle;
         categoryInfo = detectCategoryAndRetailers(extractedMeta.title || '', fetchUrl, '');
         const titleText = extractedMeta.title || fetchUrl;
@@ -481,8 +478,8 @@ app.post('/api/analyze', authenticateToken, async (req, res) => {
     return res.status(503).json({ error: 'Feedback analysis is temporarily unavailable.' });
   }
 
-  finalAnalysisData.price_intelligence = Number(extractedMeta?.price) > 0 ? {
-    detected_price: (extractedMeta.currency || '') + Number(extractedMeta.price).toLocaleString(),
+  finalAnalysisData.price_intelligence = isValidPriceValue(extractedMeta?.price) ? {
+    detected_price: (extractedMeta.currency || '') + String(extractedMeta.price),
     buy_recommendation: 'Not available',
     reasoning: 'Price observed on the submitted product page. No verified history or competitor quotes are available.',
     price_trend_last_6_months: [],
@@ -503,7 +500,7 @@ app.post('/api/analyze', authenticateToken, async (req, res) => {
 });
 
 // QUICK-COMMERCE CART INTELLIGENCE ROUTE (GLOBAL & INDIAN)
-app.post('/api/quickcart', authenticateToken, (req, res) => {
+app.post('/api/quickcart', requireAuth, (req, res) => {
   const { items } = req.body;
   if (typeof items !== 'string' || !items.trim() || items.length > 8000) {
     return res.status(400).json({ error: 'A grocery item list of at most 8000 characters is required.' });
@@ -558,7 +555,7 @@ function cosineSimilarity(vecA, vecB) {
 }
 
 // RAG Indexing Endpoint: Vectorizes and persists feedback entries
-app.post('/api/rag/index-feedback', authenticateToken, async (req, res) => {
+app.post('/api/rag/index-feedback', requireAuth, async (req, res) => {
   try {
     const { feedback_text, source_tag = 'Batch Upload' } = req.body;
     if (!feedback_text || typeof feedback_text !== 'string') {
@@ -568,7 +565,7 @@ app.post('/api/rag/index-feedback', authenticateToken, async (req, res) => {
     const userId = req.user ? req.user.id : 'anonymous';
 
     // Split text into individual customer reviews/paragraphs
-    const rawChunks = feedback_text.split(/(?:\r?\n){2,}|\n(?=[-\*•]|\d+\.)/).map(c => c.trim()).filter(c => c.length > 10);
+    const rawChunks = feedback_text.split(/(?:\r?\n){2,}|\n(?=[-\*â€¢]|\d+\.)/).map(c => c.trim()).filter(c => c.length > 10);
     const chunks = rawChunks.length > 0 ? rawChunks : [feedback_text.trim()];
 
     const itemsToSave = chunks.map((chunkText, idx) => {
@@ -599,7 +596,7 @@ app.post('/api/rag/index-feedback', authenticateToken, async (req, res) => {
 });
 
 // RAG Q&A Query Endpoint: Semantic Search + NVIDIA LLM Grounded Answer
-app.post('/api/rag/query', authenticateToken, async (req, res) => {
+app.post('/api/rag/query', requireAuth, async (req, res) => {
   try {
     const { query, top_k = 5 } = req.body;
     if (!query || typeof query !== 'string') {
@@ -671,7 +668,7 @@ USER QUESTION:
     if (!ragAnswer) {
       ragAnswer = `Based on the RAG semantic analysis of your indexed customer feedback for query "${query}":\n\n` +
         `Top relevant findings (${topMatches.length} matching sources):\n` +
-        topMatches.map((m, i) => `• [Source #${i + 1}]: "${m.feedback_text.slice(0, 140)}..." (Match Confidence: ${Math.round(m.similarityScore * 100)}%)`).join('\n\n');
+        topMatches.map((m, i) => `â€¢ [Source #${i + 1}]: "${m.feedback_text.slice(0, 140)}..." (Match Confidence: ${Math.round(m.similarityScore * 100)}%)`).join('\n\n');
     }
 
     const citations = topMatches.map((m, i) => ({
@@ -697,7 +694,7 @@ USER QUESTION:
 });
 
 // RAG Stats Endpoint
-app.get('/api/rag/stats', authenticateToken, async (req, res) => {
+app.get('/api/rag/stats', requireAuth, async (req, res) => {
   try {
     const userId = req.user ? req.user.id : 'anonymous';
     const allVectors = await db.getUserVectors(userId);
@@ -714,11 +711,12 @@ app.get('/api/rag/stats', authenticateToken, async (req, res) => {
 const PORT = process.env.PORT || 3000;
 if (require.main === module) {
   app.listen(PORT, () => {
-    console.log(`🚀 Nexis Insights API running on port ${PORT}`);
-    console.log(`🌍 Universal Multi-Category Price & Product Intelligence Engine Active`);
-    console.log(`🧠 RAG Vector Semantic Search & Q&A Engine Active`);
+    console.log(`ðŸš€ Nexis Insights API running on port ${PORT}`);
+    console.log(`ðŸŒ Universal Multi-Category Price & Product Intelligence Engine Active`);
+    console.log(`ðŸ§  RAG Vector Semantic Search & Q&A Engine Active`);
   });
 }
 
 module.exports = app;
+
 

@@ -13,9 +13,10 @@
   <link rel="stylesheet" href="figma-sds/index.css">
   <link rel="stylesheet" href="figma-sds/ui/compositions/Cards/cards.css">
   <link rel="stylesheet" href="figma-sds/ui/primitives/Tag/tag.css">
+  <style>body:has(#vr-account:not([hidden])) #local-storage-note { display: none !important; }</style>
 </head>
 <body>
-  <div style="background:#fff8e1;color:#5d4037;font-size:12px;padding:6px 12px;display:flex;justify-content:center;align-items:center;gap:8px;border-bottom:1px solid #ffe0b2;text-align:center;" role="note"><span>Demo mode — your data lives in temporary storage and resets when the server restarts or redeploys.</span><button type="button" aria-label="Dismiss" onclick="this.parentElement.style.display='none'" style="background:none;border:none;cursor:pointer;font-size:14px;line-height:1;color:inherit;">×</button></div>
+  <div id="local-storage-note" style="background:#fff8e1;color:#5d4037;font-size:12px;padding:6px 12px;display:flex;justify-content:center;align-items:center;gap:8px;border-bottom:1px solid #ffe0b2;text-align:center;" role="note"><span>Local-only or temporary storage may reset after a server restart or redeploy.</span><button type="button" aria-label="Dismiss" onclick="this.parentElement.style.display='none'" style="background:none;border:none;cursor:pointer;font-size:14px;line-height:1;color:inherit;">×</button></div>
   <div class="app-container" id="app-container">
     <!-- Sidebar Overlay Backdrop for Mobile -->
     <div class="sidebar-overlay" id="sidebar-overlay"></div>
@@ -80,7 +81,7 @@
               <span class="status-badge" id="ai-status-badge">AI Engine Connected</span>
             </div>
           </div>
-        </header>
+        <div id="vr-account" hidden><span role="status"></span> <button type="button" class="btn secondary">Sign out</button></div></header>
 
         <!-- 🔮 COLLAPSIBLE AI GUIDE ACCORDION -->
         <details class="hero-intro-accordion" style="margin-bottom: 24px;">
@@ -574,5 +575,6 @@
   </div>
 
   <script src="app.js?v=1784478530"></script>
+<script src="/auth/account.js" defer></script>
 </body>
 </html>

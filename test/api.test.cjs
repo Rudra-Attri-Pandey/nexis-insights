@@ -1,6 +1,13 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { once } = require('node:events');
+const path = require('node:path');
+const fs = require('node:fs');
+const os = require('node:os');
+
+const TEST_DB_PATH = path.join(os.tmpdir(), 'nexis-insights-api-test.db');
+process.env.DATABASE_PATH = TEST_DB_PATH;
+
 process.env.NODE_ENV = 'production';
 process.env.JWT_SECRET = 'local-test-only-not-a-production-secret';
 process.env.ADMIN_PASSWORD = 'local-test-only';
@@ -21,15 +28,25 @@ test('HTTP validation and application startup', async () => {
     const unauthenticated = await fetch(base + '/api/auth/me');
     assert.equal(unauthenticated.status, 401);
 
-    const unavailable = await fetch(base + '/api/quickcart', {
+    // /api/quickcart requires auth before business logic (401 unauth, 403 invalid token)
+    const quickcartNoAuth = await fetch(base + '/api/quickcart', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ items: '2 apples' })
     });
-    assert.equal(unavailable.status, 503);
-    const body = await unavailable.json();
-    assert.match(body.error, /no retailer prices/i);
-    assert.deepEqual(Object.keys(body), ['error']);
+    assert.equal(quickcartNoAuth.status, 401);
+
+    const quickcartInvalidToken = await fetch(base + '/api/quickcart', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', authorization: 'Bearer invalid-token' },
+      body: JSON.stringify({ items: '2 apples' })
+    });
+    assert.equal(quickcartInvalidToken.status, 403);
 
   } finally { server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); }
+});
+
+// Cleanup temp DB
+process.on('exit', () => {
+  try { fs.rmSync(TEST_DB_PATH, { force: true }); } catch {}
 });

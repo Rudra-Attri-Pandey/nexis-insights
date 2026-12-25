@@ -286,6 +286,138 @@ test('Nexis: dependency-free HTML metadata extraction works (no cheerio/parse5/c
   assert.ok(!cleaned.includes('style'));
 });
 
+test('Nexis: extractMetaContent handles attribute order, quotes, whitespace, case', async () => {
+  const { extractMetaContent, unescapeHtml } = require('../html-meta');
+
+  // Attribute order reversed: content before property
+  assert.equal(
+    extractMetaContent('<meta content="1999" property="og:price:amount">', 'property', 'og:price:amount'),
+    '1999'
+  );
+
+  // Single quotes
+  assert.equal(
+    extractMetaContent("<meta property='og:price:amount' content='2999'>", 'property', 'og:price:amount'),
+    '2999'
+  );
+
+  // Whitespace around equals
+  assert.equal(
+    extractMetaContent('<meta property = "og:price:amount" content = "3999">', 'property', 'og:price:amount'),
+    '3999'
+  );
+
+  // Case-insensitive attribute names
+  assert.equal(
+    extractMetaContent('<meta PROPERTY="og:price:amount" CONTENT="4999">', 'property', 'og:price:amount'),
+    '4999'
+  );
+
+  // name attribute instead of property
+  assert.equal(
+    extractMetaContent('<meta name="price" content="5999">', 'name', 'price'),
+    '5999'
+  );
+
+  // HTML entities in content are unescaped
+  assert.equal(
+    extractMetaContent('<meta property="og:title" content="Tom &amp; Jerry">', 'property', 'og:title'),
+    'Tom & Jerry'
+  );
+
+  // Non-matching attribute returns null
+  assert.equal(
+    extractMetaContent('<meta property="og:price:amount" content="1999">', 'property', 'og:title'),
+    null
+  );
+});
+
+test('Nexis: extractAllJsonLd returns multiple JSON-LD blocks', async () => {
+  const { extractAllJsonLd, parseJsonLdSafely, extractJsonLdItems } = require('../html-meta');
+
+  const html = [
+    '<html><head>',
+    '<script type="application/ld+json">{"@type":"Organization","name":"Org One"}</script>',
+    '<script type="application/ld+json">{"@type":"Product","name":"Widget Pro"}</script>',
+    '<script type="application/ld+json">not valid json</script>',
+    '<script type="application/ld+json">{"@type":"Product","name":"Widget Two"}</script>',
+    '</head><body></body></html>',
+  ].join('');
+
+  const blocks = extractAllJsonLd(html);
+  assert.equal(blocks.length, 4, `Expected 4 JSON-LD blocks (3 valid + 1 malformed), got ${blocks.length}`);
+
+  // parseJsonLdSafely skips malformed blocks
+  assert.equal(parseJsonLdSafely(blocks[2]), null, 'Malformed JSON-LD returns null');
+  assert.ok(parseJsonLdSafely(blocks[0]), 'Valid block 1 parses');
+  assert.ok(parseJsonLdSafely(blocks[1]), 'Valid block 2 parses');
+  assert.ok(parseJsonLdSafely(blocks[3]), 'Valid block 3 parses');
+
+  // extractJsonLdItems skips malformed blocks, returns all valid items (3: org + 2 products)
+  const items = extractJsonLdItems(html);
+  assert.equal(items.length, 3, `Expected 3 items (1 org + 2 products; malformed skipped), got ${items.length}`);
+  assert.equal(items[0].name, 'Org One');
+  assert.equal(items[1].name, 'Widget Pro');
+  assert.equal(items[2].name, 'Widget Two');
+});
+
+test('Nexis: JSON-LD prefers Product over Organization/BreadcrumbList', async () => {
+  const { extractJsonLdItems } = require('../html-meta');
+
+  // Organization appears BEFORE Product in the HTML
+  const html = [
+    '<html><head>',
+    '<script type="application/ld+json">{"@type":"Organization","name":"Org One","url":"https://org.example"}</script>',
+    '<script type="application/ld+json">{"@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"Home"}]}</script>',
+    '<script type="application/ld+json">{"@type":"Product","name":"Real Product","brand":{"name":"Acme"}}</script>',
+    '</head><body></body></html>',
+  ].join('');
+
+  const items = extractJsonLdItems(html);
+  assert.equal(items.length, 3, `Expected 3 items, got ${items.length}`);
+  assert.equal(items[0].name, 'Org One', 'First item should be Organization');
+  assert.equal(items[1]['@type'], 'BreadcrumbList', 'Second item should be BreadcrumbList');
+  assert.equal(items[2].name, 'Real Product', 'Third item should be Product');
+
+  // Product-preference filter: when Product items exist, they should be used first
+  const productItems = items.filter((item) => item && item['@type'] === 'Product');
+  assert.equal(productItems.length, 1, 'Expected 1 Product-typed item');
+  assert.equal(productItems[0].name, 'Real Product', 'Product item should be Real Product');
+
+  // When products exist, itemsToUse should be the product items (not org/breadcrumb)
+  const itemsToUse = productItems.length > 0 ? productItems : items;
+  assert.equal(itemsToUse.length, 1, 'When products exist, itemsToUse should be products only');
+  assert.equal(itemsToUse[0].name, 'Real Product', 'itemsToUse should prefer Product');
+});
+
+test('Nexis: JSON-LD supports arrays and @graph structures', async () => {
+  const { parseJsonLdSafely, extractJsonLdItems } = require('../html-meta');
+
+  // Top-level array
+  const arrayHtml = '<script type="application/ld+json">[{"@type":"Product","name":"Array Product"},{"@type":"Product","name":"Array Product 2"}]</script>';
+  const arrayItems = extractJsonLdItems(arrayHtml);
+  assert.equal(arrayItems.length, 2, `Expected 2 items from array, got ${arrayItems.length}`);
+  assert.equal(arrayItems[0].name, 'Array Product');
+  assert.equal(arrayItems[1].name, 'Array Product 2');
+
+  // @graph structure
+  const graphHtml = '<script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"Product","name":"Graph Product","brand":{"name":"GraphBrand"}}]}</script>';
+  const graphItems = extractJsonLdItems(graphHtml);
+  assert.equal(graphItems.length, 1, `Expected 1 item from @graph, got ${graphItems.length}`);
+  assert.equal(graphItems[0].name, 'Graph Product');
+  assert.equal(graphItems[0].brand.name, 'GraphBrand');
+
+  // Malformed block skipped, valid block after it still parsed
+  const mixedHtml = [
+    '<script type="application/ld+json">{bad json</script>',
+    '<script type="application/ld+json">{"@type":"Product","name":"After Malformed"}</script>',
+  ].join('');
+  const mixedItems = extractJsonLdItems(mixedHtml);
+  assert.equal(mixedItems.length, 1, `Expected 1 item (malformed skipped), got ${mixedItems.length}`);
+  assert.equal(mixedItems[0].name, 'After Malformed');
+});
+
+
 test('Nexis: runtime startup returns healthy /health and graceful /auth endpoints', async () => {
   process.env.NODE_ENV = 'production';
   process.env.JWT_SECRET = 'local-test-only-not-a-production-secret';

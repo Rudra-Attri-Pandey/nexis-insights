@@ -4,7 +4,7 @@ const cors = require('cors');
 const dotenv = require('dotenv');
 const { OpenAI } = require('openai');
 const axios = require('axios');
-const { extractTitle, extractFirstTag, extractMetaContent, extractJsonLd, removeElements, getBodyText } = require('./html-meta');
+const { extractTitle, extractFirstTag, extractMetaContent, extractJsonLd, extractAllJsonLd, extractJsonLdItems, unescapeHtml, removeElements, getBodyText } = require('./html-meta');
 const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
 const path = require('path');
@@ -270,23 +270,29 @@ function extractProductMetadata(url, html) {
   }
 
   // 1. JSON-LD Schema parsing
-  const jsonLd = extractJsonLd(html);
-  if (jsonLd) {
-    try {
-      const data = JSON.parse(jsonLd);
-      const items = Array.isArray(data) ? data : [data];
-      for (const item of items) {
-        if (item['@type'] === 'Product' || item.offers) {
-          if (item.name) productInfo.title = item.name;
-          if (item.brand) productInfo.brand = typeof item.brand === 'object' ? item.brand.name : item.brand;
-          const offer = Array.isArray(item.offers) ? item.offers[0] : item.offers;
-          if (offer) {
-            if (offer.price) productInfo.price = offer.price;
-            if (offer.priceCurrency) productInfo.currency = offer.priceCurrency === 'INR' ? '₹' : (offer.priceCurrency === 'USD' ? '$' : offer.priceCurrency);
-          }
-        }
+  // Support multiple JSON-LD blocks, @graph arrays, and skip malformed blocks.
+  // Prefer Product-typed items over Organization/BreadcrumbList/etc.
+  const jsonLdItems = extractJsonLdItems(html);
+  const productItems = jsonLdItems.filter(
+    (item) => item && item['@type'] === 'Product'
+  );
+  const itemsToUse = productItems.length > 0 ? productItems : jsonLdItems;
+
+  let jsonLdUsed = false;
+  for (const item of itemsToUse) {
+    if (!item || typeof item !== 'object') continue;
+    // Only use Product-typed items for title/brand/price when available;
+    // otherwise fall back to the first item that has usable fields.
+    if (!jsonLdUsed || item['@type'] === 'Product') {
+      if (item.name) productInfo.title = item.name;
+      if (item.brand) productInfo.brand = typeof item.brand === 'object' ? item.brand.name : item.brand;
+      const offer = Array.isArray(item.offers) ? item.offers[0] : item.offers;
+      if (offer) {
+        if (offer.price) productInfo.price = offer.price;
+        if (offer.priceCurrency) productInfo.currency = offer.priceCurrency === 'INR' ? '₹' : (offer.priceCurrency === 'USD' ? '$' : offer.priceCurrency);
       }
-    } catch(e) {}
+      jsonLdUsed = true;
+    }
   }
 
   // 2. OpenGraph / Twitter Meta Tags

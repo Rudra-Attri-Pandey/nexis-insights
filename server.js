@@ -4,7 +4,7 @@ const cors = require('cors');
 const dotenv = require('dotenv');
 const { OpenAI } = require('openai');
 const axios = require('axios');
-const { extractTitle, extractFirstTag, extractMetaContent, extractJsonLd, extractAllJsonLd, extractJsonLdItems, unescapeHtml, parseProductSlugFromUrl, extractProductMetadata, removeElements, getBodyText } = require('./html-meta');
+const { extractTitle, extractFirstTag, extractMetaContent, extractJsonLd, extractAllJsonLd, extractJsonLdItems, unescapeHtml, parseProductSlugFromUrl, extractProductMetadata, isValidPriceValue, removeElements, getBodyText } = require('./html-meta');
 const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
 const path = require('path');
@@ -422,7 +422,7 @@ app.post('/api/analyze', requireAuth, async (req, res) => {
         let metaHeader = `--- Live Web Scraping from ${fetchUrl} ---\n`;
         metaHeader += `Detected Category: ${categoryInfo.category}\n`;
         if (extractedMeta.title) metaHeader += `Detected Title: ${extractedMeta.title}\n`;
-        if (extractedMeta.price) metaHeader += `Detected Price: ${extractedMeta.currency}${extractedMeta.price}\n`;
+        if (isValidPriceValue(extractedMeta.price)) metaHeader += `Detected Price: ${extractedMeta.currency || ''}${extractedMeta.price}\n`;
         metaHeader += `Target Competitor Outlets: ${categoryInfo.stores.join(', ')}\n\n`;
 
         scrapedData.push(metaHeader + scrapedText.substring(0, 12000));
@@ -478,8 +478,8 @@ app.post('/api/analyze', requireAuth, async (req, res) => {
     return res.status(503).json({ error: 'Feedback analysis is temporarily unavailable.' });
   }
 
-  finalAnalysisData.price_intelligence = Number(extractedMeta?.price) > 0 ? {
-    detected_price: (extractedMeta.currency || '') + Number(extractedMeta.price).toLocaleString(),
+  finalAnalysisData.price_intelligence = isValidPriceValue(extractedMeta?.price) ? {
+    detected_price: (extractedMeta.currency || '') + String(extractedMeta.price),
     buy_recommendation: 'Not available',
     reasoning: 'Price observed on the submitted product page. No verified history or competitor quotes are available.',
     price_trend_last_6_months: [],

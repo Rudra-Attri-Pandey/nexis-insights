@@ -5,8 +5,10 @@ const path = require('node:path');
 const fs = require('node:fs');
 const os = require('node:os');
 
-// Isolate test databases to the OS temp dir — never write to repo root
-const TEST_DB_PATH = path.join(os.tmpdir(), 'nexis-insights-incident-prep-03r3-test.db');
+// Isolate test databases per process in the OS temp dir — never write to repo root
+// or reuse stale SQLite files from an interrupted prior run.
+const TEST_DB_PATH = path.join(os.tmpdir(), `nexis-insights-incident-prep-03r3-test-${process.pid}.db`);
+try { fs.rmSync(TEST_DB_PATH, { force: true }); } catch {}
 process.env.DATABASE_PATH = TEST_DB_PATH;
 
 // ============================================================
@@ -548,6 +550,244 @@ test('Nexis: runtime startup returns healthy /health and graceful /auth endpoint
     server.closeAllConnections();
     await new Promise(resolve => server.close(resolve));
   }
+});
+
+// ============================================================
+// Mission 04E.5 — Final Metadata Correctness Tests
+// These tests FAIL against the pre-fix implementation and PASS after.
+// ============================================================
+
+function makeAnalyzeToken(secret, userId = 'test-user-1') {
+  const jwt = require('jsonwebtoken');
+  return jwt.sign({ id: userId, email: `${userId}@example.com` }, secret);
+}
+
+function mockOpenAiModule(createResponse, capturedRequests = null) {
+  const Module = require('module');
+  const origLoad = Module._load;
+  class MockOpenAI {
+    constructor() {
+      this.chat = {
+        completions: {
+          create: async (payload) => {
+            if (Array.isArray(capturedRequests)) capturedRequests.push(payload);
+            return createResponse;
+          }
+        }
+      };
+    }
+  }
+  Module._load = function(request, parent, isMain) {
+    if (request === 'openai') return { OpenAI: MockOpenAI };
+    return origLoad.call(this, request, parent, isMain);
+  };
+  return () => { Module._load = origLoad; };
+}
+
+function mockAxiosGet(html) {
+  const axios = require('axios');
+  const originalGet = axios.get;
+  axios.get = async () => ({ data: html });
+  return () => { axios.get = originalGet; };
+}
+
+async function analyzeAndFetchHistory(app, token, text) {
+  const server = app.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const base = 'http://127.0.0.1:' + server.address().port;
+  try {
+    const res = await fetch(base + '/api/analyze', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'Authorization': 'Bearer ' + token
+      },
+      body: JSON.stringify({ text })
+    });
+    const body = await res.json();
+    const histRes = await fetch(base + '/api/history', {
+      headers: { 'Authorization': 'Bearer ' + token }
+    });
+    const histBody = await histRes.json();
+    return { status: res.status, body, historyStatus: histRes.status, history: histBody.history || [] };
+  } finally {
+    server.closeAllConnections();
+    await new Promise(resolve => server.close(resolve));
+  }
+}
+
+function snapshotEnv(keys) {
+  const saved = {};
+  for (const k of keys) saved[k] = Object.hasOwn(process.env, k) ? process.env[k] : undefined;
+  return () => {
+    for (const k of keys) {
+      if (saved[k] === undefined) delete process.env[k];
+      else process.env[k] = saved[k];
+    }
+  };
+}
+
+test('Nexis: /api/analyze preserves price 0 in prompt input, response, and persisted history', async () => {
+  const restoreEnv = snapshotEnv(['JWT_SECRET', 'OMNIROUTE_API_KEY', 'ADMIN_PASSWORD']);
+  process.env.JWT_SECRET = 'local-test-only-not-a-production-secret';
+  process.env.OMNIROUTE_API_KEY = 'test-key-12345';
+  process.env.ADMIN_PASSWORD = 'local-test-only';
+  const token = makeAnalyzeToken(process.env.JWT_SECRET, 'analyze-zero-num');
+  const captured = [];
+
+  const restoreOpenAI = mockOpenAiModule({
+    choices: [{ message: { content: JSON.stringify({ executive_summary: 'Test summary', positive_pct: 50, neutral_pct: 30, negative_pct: 20, pain_points: [], feature_requests: [] }) } }]
+  }, captured);
+  const restoreAxios = mockAxiosGet('<html><body><script type="application/ld+json">{"@type":"Product","name":"Zero Price Product","offers":{"price":0,"priceCurrency":"USD"}}</script></body></html>');
+
+  let result;
+  try {
+    delete require.cache[require.resolve('../server')];
+    const app = require('../server');
+    result = await analyzeAndFetchHistory(app, token, 'https://example.com/zero-price-product');
+  } finally {
+    restoreOpenAI();
+    restoreAxios();
+    restoreEnv();
+    delete require.cache[require.resolve('../server')];
+  }
+
+  assert.equal(captured.length, 1, 'OpenAI mock should receive one prompt request');
+  assert.match(captured[0].messages[1].content, /Detected Price: \$0\b/, 'Analysis input prompt must contain Detected Price: $0');
+  assert.equal(result.status, 200, `Expected 200, got ${result.status}`);
+  assert.ok(result.body.price_intelligence, 'price_intelligence should not be null for price 0');
+  assert.equal(result.body.price_intelligence.detected_price, '$0', `Expected detected_price "$0", got "${result.body.price_intelligence.detected_price}"`);
+
+  assert.equal(result.historyStatus, 200);
+  const saved = result.history.find(r => r.id === result.body.id);
+  assert.ok(saved, 'Saved analysis record should appear in GET /api/history');
+  assert.equal(saved.price_intelligence.detected_price, '$0', 'Persisted record must preserve "$0"');
+});
+
+test('Nexis: /api/analyze preserves price "0" (string zero) in prompt input, response, and persisted history', async () => {
+  const restoreEnv = snapshotEnv(['JWT_SECRET', 'OMNIROUTE_API_KEY', 'ADMIN_PASSWORD']);
+  process.env.JWT_SECRET = 'local-test-only-not-a-production-secret';
+  process.env.OMNIROUTE_API_KEY = 'test-key-12345';
+  process.env.ADMIN_PASSWORD = 'local-test-only';
+  const token = makeAnalyzeToken(process.env.JWT_SECRET, 'analyze-zero-str');
+  const captured = [];
+
+  const restoreOpenAI = mockOpenAiModule({
+    choices: [{ message: { content: JSON.stringify({ executive_summary: 'Test summary', positive_pct: 50, neutral_pct: 30, negative_pct: 20, pain_points: [], feature_requests: [] }) } }]
+  }, captured);
+  const restoreAxios = mockAxiosGet('<html><body><script type="application/ld+json">{"@type":"Product","name":"String Zero Product","offers":{"price":"0","priceCurrency":"USD"}}</script></body></html>');
+
+  let result;
+  try {
+    delete require.cache[require.resolve('../server')];
+    const app = require('../server');
+    result = await analyzeAndFetchHistory(app, token, 'https://example.com/string-zero-product');
+  } finally {
+    restoreOpenAI();
+    restoreAxios();
+    restoreEnv();
+    delete require.cache[require.resolve('../server')];
+  }
+
+  assert.equal(captured.length, 1);
+  assert.match(captured[0].messages[1].content, /Detected Price: \$0\b/, 'Analysis input prompt must contain Detected Price: $0');
+  assert.equal(result.status, 200, `Expected 200, got ${result.status}`);
+  assert.ok(result.body.price_intelligence, 'price_intelligence should not be null for string price "0"');
+  assert.equal(result.body.price_intelligence.detected_price, '$0', `Expected detected_price "$0", got "${result.body.price_intelligence.detected_price}"`);
+
+  assert.equal(result.historyStatus, 200);
+  const saved = result.history.find(r => r.id === result.body.id);
+  assert.ok(saved, 'Saved analysis record should appear in GET /api/history');
+  assert.equal(saved.price_intelligence.detected_price, '$0', 'Persisted record must preserve "$0"');
+});
+
+test('Nexis: /api/analyze missing price stays missing in prompt input, response, and persisted record', async () => {
+  const restoreEnv = snapshotEnv(['JWT_SECRET', 'OMNIROUTE_API_KEY', 'ADMIN_PASSWORD']);
+  process.env.JWT_SECRET = 'local-test-only-not-a-production-secret';
+  process.env.OMNIROUTE_API_KEY = 'test-key-12345';
+  process.env.ADMIN_PASSWORD = 'local-test-only';
+  const token = makeAnalyzeToken(process.env.JWT_SECRET, 'analyze-no-price');
+  const captured = [];
+
+  const restoreOpenAI = mockOpenAiModule({
+    choices: [{ message: { content: JSON.stringify({ executive_summary: 'Test summary', positive_pct: 50, neutral_pct: 30, negative_pct: 20, pain_points: [], feature_requests: [] }) } }]
+  }, captured);
+  const restoreAxios = mockAxiosGet('<html><body><script type="application/ld+json">{"@type":"Product","name":"No Price Product","offers":{}}</script></body></html>');
+
+  let result;
+  try {
+    delete require.cache[require.resolve('../server')];
+    const app = require('../server');
+    result = await analyzeAndFetchHistory(app, token, 'https://example.com/no-price-product');
+  } finally {
+    restoreOpenAI();
+    restoreAxios();
+    restoreEnv();
+    delete require.cache[require.resolve('../server')];
+  }
+
+  assert.equal(captured.length, 1);
+  assert.doesNotMatch(captured[0].messages[1].content, /Detected Price:/, 'Missing price must not emit Detected Price header');
+  assert.equal(result.status, 200, `Expected 200, got ${result.status}`);
+  assert.equal(result.body.price_intelligence, null, 'price_intelligence should be null when price is missing');
+
+  assert.equal(result.historyStatus, 200);
+  const saved = result.history.find(r => r.id === result.body.id);
+  assert.ok(saved, 'Saved analysis record should appear in GET /api/history');
+  assert.equal(saved.price_intelligence?.detected_price ?? undefined, undefined, 'Missing price must not invent persisted detected_price');
+});
+
+test('Nexis: extractProductMetadata first offer with valid price including zero', async () => {
+  const { extractProductMetadata } = require('../html-meta');
+
+  // Unpriced / empty-string first offers followed by priced offer in different currency
+  const html = '<html><body><script type="application/ld+json">{"@type":"Product","name":"Multi Offer","offers":[{"priceCurrency":"EUR"},{"price":"","priceCurrency":"GBP"},{"price":50,"priceCurrency":"USD"}]}</script></body></html>';
+  const meta = extractProductMetadata('https://example.com/page', html);
+  assert.equal(meta.price, 50, `Expected price 50 from first priced offer, got ${meta.price}`);
+  assert.equal(meta.currency, '$', `Expected currency $ from same offer as price, got ${meta.currency}`);
+
+  // Zero price in first offer should be selected
+  const html2 = '<html><body><script type="application/ld+json">{"@type":"Product","name":"Zero First","offers":[{"price":0,"priceCurrency":"USD"},{"price":100,"priceCurrency":"EUR"}]}</script></body></html>';
+  const meta2 = extractProductMetadata('https://example.com/page', html2);
+  assert.equal(meta2.price, 0, `Expected price 0 from first offer, got ${meta2.price}`);
+  assert.equal(meta2.currency, '$', `Expected currency $ from same offer as price 0, got ${meta2.currency}`);
+});
+
+test('Nexis: unescapeHtml handles invalid character references without throwing', async () => {
+  const { unescapeHtml, extractTitle } = require('../html-meta');
+
+  // Invalid decimal reference should not throw
+  assert.equal(unescapeHtml('&#-1;'), '&#-1;', 'Invalid decimal ref should be left as-is');
+  assert.equal(unescapeHtml('&#999999999999;'), '&#999999999999;', 'Out-of-range decimal ref should be left as-is');
+
+  // Invalid hex reference should not throw
+  assert.equal(unescapeHtml('&#xZZZZ;'), '&#xZZZZ;', 'Invalid hex ref should be left as-is');
+  assert.equal(unescapeHtml('&#x110000;'), '&#x110000;', 'Out-of-range hex ref should be left as-is');
+
+  // Valid metadata later in the page should still be extracted
+  const html = '<html><head><title>Valid &amp; Invalid &#-1; Title</title></head><body></body></html>';
+  assert.equal(extractTitle(html), 'Valid & Invalid &#-1; Title', 'Title should unescape valid entities and leave invalid ones as-is');
+});
+
+test('Nexis: parsing limits enforced on oversized HTML input', async () => {
+  const { MAX_HTML_SIZE, extractProductMetadata, extractAllJsonLd, extractTitle, getBodyText } = require('../html-meta');
+
+  // Within 2 MiB: should still parse cleanly without hanging
+  const underLimitHtml = '<html><body>' + 'x'.repeat(1000000) + '<script type="application/ld+json">{"@type":"Product","name":"After Big","offers":{"price":5,"priceCurrency":"USD"}}</script></body></html>';
+  const underMeta = extractProductMetadata('https://example.com/page', underLimitHtml);
+  assert.equal(underMeta.price, 5);
+  assert.equal(underMeta.currency, '$');
+
+  // Above 2 MiB: hard-bounded, degrades gracefully across all extractors
+  const overLimitHtml = '<html><head><title>Too Big</title></head><body>' + 'x'.repeat(MAX_HTML_SIZE + 1024) + '<script type="application/ld+json">{"@type":"Product","name":"Too Big","offers":{"price":99,"priceCurrency":"USD"}}</script></body></html>';
+  const start = Date.now();
+  const overMeta = extractProductMetadata('https://example.com/page', overLimitHtml);
+  assert.ok(Date.now() - start < 500, 'Oversized HTML rejection must be immediate');
+  assert.equal(overMeta.price, null);
+  assert.equal(overMeta.title, null);
+  assert.deepEqual(extractAllJsonLd(overLimitHtml), []);
+  assert.equal(extractTitle(overLimitHtml), null);
+  assert.equal(getBodyText(overLimitHtml), '');
 });
 
 process.on('exit', () => {

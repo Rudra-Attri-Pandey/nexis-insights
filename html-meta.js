@@ -8,12 +8,21 @@
 // body text, and element removal. This covers the metadata extraction
 // used by the /api/analyze scraping path without a full DOM parser.
 
+// Parsing limits. HTML larger than MAX_HTML_SIZE bytes is rejected up
+// front rather than being fed to regexes, providing a hard execution
+// bound that non-greedy quantifiers alone cannot guarantee.
+// Matches the axios maxContentLength/maxBodyLength used in server.js.
+const MAX_HTML_SIZE = 2 * 1024 * 1024; // 2 MiB
+
 // Escape a string for safe use in a regex literal.
 function regExpEscape(str) {
   return str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
 // Unescape common HTML entities in text.
+// Invalid / out-of-range character references are left as-is rather than
+// throwing, so a malformed reference never crashes extraction of valid
+// metadata elsewhere on the page.
 function unescapeHtml(text) {
   if (typeof text !== 'string') return '';
   return text
@@ -25,8 +34,14 @@ function unescapeHtml(text) {
     .replace(/&nbsp;/g, ' ')
     .replace(/&#x27;/g, "'")
     .replace(/&#x2F;/g, '/')
-    .replace(/&#(\d+);/g, (_, code) => String.fromCodePoint(Number(code)))
-    .replace(/&#x([0-9a-fA-F]+);/g, (_, hex) => String.fromCodePoint(parseInt(hex, 16)));
+    .replace(/&#(\d+);/g, (_, code) => {
+      const n = Number(code);
+      try { return String.fromCodePoint(n); } catch { return `&#${code};`; }
+    })
+    .replace(/&#x([0-9a-fA-F]+);/g, (_, hex) => {
+      const n = parseInt(hex, 16);
+      try { return String.fromCodePoint(n); } catch { return `&#x${hex};`; }
+    });
 }
 
 // Strip all HTML tags from a string.
@@ -37,14 +52,14 @@ function stripTags(html) {
 
 // Extract the text content of the first <title> element.
 function extractTitle(html) {
-  if (typeof html !== 'string') return null;
+  if (typeof html !== 'string' || html.length > MAX_HTML_SIZE) return null;
   const m = html.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
   return m ? unescapeHtml(m[1].replace(/<[^>]*>/g, '').trim()) : null;
 }
 
 // Extract the text content of the first occurrence of a given tag (e.g. 'h1').
 function extractFirstTag(html, tagName) {
-  if (typeof html !== 'string') return null;
+  if (typeof html !== 'string' || html.length > MAX_HTML_SIZE) return null;
   const tag = regExpEscape(tagName);
   const m = html.match(new RegExp(`<${tag}[^>]*>([\\s\\S]*?)<\\/${tag}>`, 'i'));
   return m ? unescapeHtml(m[1].replace(/<[^>]*>/g, '').trim()) : null;
@@ -57,9 +72,9 @@ function extractAttr(tagString, attrName) {
   const escaped = regExpEscape(attrName);
   // Match: attr="value" or attr='value' or attr=value
   const m = tagString.match(
-    new RegExp(`(?:^|\\s)${escaped}\\s*=\\s*(['"])([^\\1]*?)\\1`, 'i')
+    new RegExp(`(?:^|\\s)${escaped}\\s*=\\s*(?:"([^"]*)"|'([^']*)')`, 'i')
   );
-  if (m) return unescapeHtml(m[2]);
+  if (m) return unescapeHtml(m[1] !== undefined ? m[1] : m[2]);
   const m2 = tagString.match(
     new RegExp(`(?:^|\\s)${escaped}\\s*=\\s*([^\\s>]+)`, 'i')
   );
@@ -71,7 +86,7 @@ function extractAttr(tagString, attrName) {
 // Supports single/double quotes, whitespace around '=', and case-insensitive names.
 // The attribute VALUE must match the expected `value` parameter.
 function extractMetaContent(html, attr, value) {
-  if (typeof html !== 'string') return null;
+  if (typeof html !== 'string' || html.length > MAX_HTML_SIZE) return null;
   const escapedAttr = regExpEscape(attr);
   const escapedValue = regExpEscape(value);
   // Find a <meta> tag where attr="value" appears, then read its content attribute.
@@ -89,8 +104,10 @@ function extractMetaContent(html, attr, value) {
 // Extract the inner HTML of ALL <script type="application/ld+json"> elements.
 // Returns an array of raw JSON-LD strings (unescaped). Skips malformed blocks
 // gracefully — callers parse each entry individually.
+// Bounded: HTML larger than MAX_HTML_SIZE yields no blocks.
 function extractAllJsonLd(html) {
   if (typeof html !== 'string') return [];
+  if (html.length > MAX_HTML_SIZE) return [];
   const blocks = [];
   const regex = /<script[^>]+type\s*=\s*['"]application\/ld\+json['"][^>]*>([\s\S]*?)<\/script>/gi;
   let m;
@@ -144,7 +161,7 @@ function extractJsonLdItems(html) {
 
 // Extract the text content of the <body> element (tags stripped, whitespace collapsed).
 function getBodyText(html) {
-  if (typeof html !== 'string') return '';
+  if (typeof html !== 'string' || html.length > MAX_HTML_SIZE) return '';
   const m = html.match(/<body[^>]*>([\s\S]*?)<\/body>/i);
   const inner = m ? m[1] : html;
   return stripTags(inner).replace(/\s+/g, ' ').trim();
@@ -153,12 +170,32 @@ function getBodyText(html) {
 // Remove all elements matching the given tag names and return the remaining HTML.
 function removeElements(html, tagNames) {
   if (typeof html !== 'string') return html;
+  if (html.length > MAX_HTML_SIZE) return '';
   let result = html;
   for (const tag of tagNames) {
     const tagEscaped = regExpEscape(tag);
     result = result.replace(new RegExp(`<${tagEscaped}[\\s\\S]*?<\\/${tagEscaped}>`, 'gi'), '');
   }
   return result;
+}
+
+function isValidPriceValue(val) {
+  return (typeof val === 'number' && Number.isFinite(val))
+    || (typeof val === 'string' && val.trim() !== '');
+}
+
+function normalizeCurrency(rawCurrency) {
+  if (typeof rawCurrency !== 'string') return null;
+  const trimmed = rawCurrency.trim();
+  if (!trimmed) return null;
+  if (trimmed === 'INR') return '₹';
+  if (trimmed === 'USD') return '$';
+  return trimmed;
+}
+
+function isProductType(typeValue) {
+  if (typeValue === 'Product') return true;
+  return Array.isArray(typeValue) && typeValue.includes('Product');
 }
 
 // URL Product Slug Parser for Amazon/Flipkart/Myntra/E-commerce links
@@ -190,6 +227,9 @@ function extractProductMetadata(url, html) {
   };
 
   if (!html) return productInfo;
+  // Hard parse-size bound: oversized HTML degrades gracefully instead of
+  // blocking the event loop on regex backtracking.
+  if (html.length > MAX_HTML_SIZE) return productInfo;
 
   // Title: prefer HTML <title>, then <h1>, then JSON-LD Product name, then slug
   productInfo.title = extractTitle(html) || extractFirstTag(html, 'h1');
@@ -198,7 +238,7 @@ function extractProductMetadata(url, html) {
   // First valid Product item wins — no mixing across products.
   const jsonLdItems = extractJsonLdItems(html);
   const productItems = jsonLdItems.filter(
-    (item) => item && item['@type'] === 'Product'
+    (item) => item && isProductType(item['@type'])
   );
 
   for (const item of productItems) {
@@ -210,13 +250,22 @@ function extractProductMetadata(url, html) {
       productInfo.brand = typeof item.brand === 'object' ? item.brand.name : item.brand;
     }
     // Price and currency from the SAME offer
-    const offer = Array.isArray(item.offers) ? item.offers[0] : item.offers;
-    if (offer && typeof offer === 'object') {
-      // Preserve numeric zero as a valid price (0 != null is true)
-      if (offer.price != null) productInfo.price = offer.price;
+    // Select the first offer with a valid price (including zero).
+    // Price and currency always come from the SAME offer — never mixed.
+    const offers = Array.isArray(item.offers) ? item.offers : [item.offers];
+    let selectedOffer = null;
+    for (const cand of offers) {
+      if (cand && typeof cand === 'object' && isValidPriceValue(cand.price)) {
+        selectedOffer = cand;
+        break;
+      }
+    }
+    if (selectedOffer) {
+      productInfo.price = selectedOffer.price;
       // Currency from the same offer as the price; never overwrite JSON-LD currency
-      if (offer.priceCurrency != null && productInfo.currency === null) {
-        productInfo.currency = offer.priceCurrency === 'INR' ? '₹' : (offer.priceCurrency === 'USD' ? '$' : offer.priceCurrency);
+      if (productInfo.currency === null) {
+        const mappedCurr = normalizeCurrency(selectedOffer.priceCurrency);
+        if (mappedCurr !== null) productInfo.currency = mappedCurr;
       }
     }
     break; // First Product only — no mixing across products
@@ -229,22 +278,28 @@ function extractProductMetadata(url, html) {
   }
 
   // OpenGraph / Twitter Meta Tags — only fill gaps, never overwrite JSON-LD
-  if (productInfo.price == null) {
-    productInfo.price = extractMetaContent(html, 'property', 'og:price:amount')
-      || extractMetaContent(html, 'property', 'product:price:amount')
-      || extractMetaContent(html, 'name', 'price');
+  if (!isValidPriceValue(productInfo.price)) {
+    const metaPrice = [
+      extractMetaContent(html, 'property', 'og:price:amount'),
+      extractMetaContent(html, 'property', 'product:price:amount'),
+      extractMetaContent(html, 'name', 'price')
+    ].find(isValidPriceValue);
+    if (metaPrice !== undefined) productInfo.price = metaPrice;
   }
   // Never overwrite JSON-LD currency with conflicting OG currency
-  if (productInfo.currency == null) {
-    const metaCurr = extractMetaContent(html, 'property', 'og:price:currency')
-      || extractMetaContent(html, 'property', 'product:price:currency');
-    if (metaCurr) productInfo.currency = metaCurr === 'INR' ? '₹' : (metaCurr === 'USD' ? '$' : metaCurr);
+  if (productInfo.currency === null) {
+    const metaCurr = normalizeCurrency(
+      extractMetaContent(html, 'property', 'og:price:currency')
+        || extractMetaContent(html, 'property', 'product:price:currency')
+    );
+    if (metaCurr !== null) productInfo.currency = metaCurr;
   }
 
-  // Regex Fallback
-  if (productInfo.price == null && html) {
+  // Regex Fallback (search stripped visible text, not script/style tags)
+  if (!isValidPriceValue(productInfo.price) && html) {
+    const visibleText = getBodyText(removeElements(html, ['script', 'style', 'noscript']));
     const priceRegex = /(?:₹|Rs\.?|INR|\$)\s?([\d,]{2,7})/i;
-    const match = html.match(priceRegex);
+    const match = visibleText.match(priceRegex);
     if (match && match[1]) {
       productInfo.price = match[1].replace(/,/g, '');
     }
@@ -254,6 +309,8 @@ function extractProductMetadata(url, html) {
 }
 
 module.exports = {
+  MAX_HTML_SIZE,
+  isValidPriceValue,
   extractTitle,
   extractFirstTag,
   extractMetaContent,

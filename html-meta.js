@@ -161,6 +161,98 @@ function removeElements(html, tagNames) {
   return result;
 }
 
+// URL Product Slug Parser for Amazon/Flipkart/Myntra/E-commerce links
+function parseProductSlugFromUrl(url) {
+  try {
+    const urlObj = new URL(url);
+    const pathname = urlObj.pathname;
+    const parts = pathname.split('/').filter(p => p.length > 2 && !['dp', 'gp', 'product', 'buy', 'p', 'itm', 'in'].includes(p));
+    if (parts.length > 0) {
+      let slug = parts[0];
+      let cleanTitle = slug.replace(/[-_]/g, ' ').trim();
+      if (cleanTitle.length > 3) {
+        return cleanTitle.charAt(0).toUpperCase() + cleanTitle.slice(1);
+      }
+    }
+  } catch(e) {}
+  return null;
+}
+
+// Universal Structured Metadata & Price Extractor
+// Dependency-free HTML parsing. All fields come from the same source item;
+// price and currency are always taken from the same offer.
+function extractProductMetadata(url, html) {
+  const productInfo = {
+    title: null,
+    price: null,
+    currency: null,
+    brand: null
+  };
+
+  if (!html) return productInfo;
+
+  // Title: prefer HTML <title>, then <h1>, then JSON-LD Product name, then slug
+  productInfo.title = extractTitle(html) || extractFirstTag(html, 'h1');
+
+  // JSON-LD: only Product-typed items contribute fields.
+  // First valid Product item wins — no mixing across products.
+  const jsonLdItems = extractJsonLdItems(html);
+  const productItems = jsonLdItems.filter(
+    (item) => item && item['@type'] === 'Product'
+  );
+
+  for (const item of productItems) {
+    if (!item || typeof item !== 'object') continue;
+    // HTML title takes precedence; JSON-LD name only fills gaps
+    if (!productInfo.title && item.name) productInfo.title = item.name;
+    // Brand from Product item only
+    if (!productInfo.brand && item.brand) {
+      productInfo.brand = typeof item.brand === 'object' ? item.brand.name : item.brand;
+    }
+    // Price and currency from the SAME offer
+    const offer = Array.isArray(item.offers) ? item.offers[0] : item.offers;
+    if (offer && typeof offer === 'object') {
+      // Preserve numeric zero as a valid price (0 != null is true)
+      if (offer.price != null) productInfo.price = offer.price;
+      // Currency from the same offer as the price; never overwrite JSON-LD currency
+      if (offer.priceCurrency != null && productInfo.currency === null) {
+        productInfo.currency = offer.priceCurrency === 'INR' ? '₹' : (offer.priceCurrency === 'USD' ? '$' : offer.priceCurrency);
+      }
+    }
+    break; // First Product only — no mixing across products
+  }
+
+  // Slug fallback when no title, or title is Amazon-derived/too short
+  if (!productInfo.title || productInfo.title.toLowerCase().includes('amazon') || productInfo.title.length < 5) {
+    const slugTitle = parseProductSlugFromUrl(url);
+    if (slugTitle) productInfo.title = slugTitle;
+  }
+
+  // OpenGraph / Twitter Meta Tags — only fill gaps, never overwrite JSON-LD
+  if (productInfo.price == null) {
+    productInfo.price = extractMetaContent(html, 'property', 'og:price:amount')
+      || extractMetaContent(html, 'property', 'product:price:amount')
+      || extractMetaContent(html, 'name', 'price');
+  }
+  // Never overwrite JSON-LD currency with conflicting OG currency
+  if (productInfo.currency == null) {
+    const metaCurr = extractMetaContent(html, 'property', 'og:price:currency')
+      || extractMetaContent(html, 'property', 'product:price:currency');
+    if (metaCurr) productInfo.currency = metaCurr === 'INR' ? '₹' : (metaCurr === 'USD' ? '$' : metaCurr);
+  }
+
+  // Regex Fallback
+  if (productInfo.price == null && html) {
+    const priceRegex = /(?:₹|Rs\.?|INR|\$)\s?([\d,]{2,7})/i;
+    const match = html.match(priceRegex);
+    if (match && match[1]) {
+      productInfo.price = match[1].replace(/,/g, '');
+    }
+  }
+
+  return productInfo;
+}
+
 module.exports = {
   extractTitle,
   extractFirstTag,
@@ -169,6 +261,8 @@ module.exports = {
   extractAllJsonLd,
   parseJsonLdSafely,
   extractJsonLdItems,
+  parseProductSlugFromUrl,
+  extractProductMetadata,
   removeElements,
   getBodyText,
   stripTags,

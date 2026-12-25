@@ -417,6 +417,96 @@ test('Nexis: JSON-LD supports arrays and @graph structures', async () => {
   assert.equal(mixedItems[0].name, 'After Malformed');
 });
 
+test('Nexis: extractProductMetadata preserves numeric zero price', async () => {
+  const { extractProductMetadata } = require('../html-meta');
+  const html = '<html><body><script type="application/ld+json">{"@type":"Product","offers":{"price":0,"priceCurrency":"USD"}}</script></body></html>';
+  const meta = extractProductMetadata('https://example.com/page', html);
+  assert.equal(meta.price, 0, 'Numeric zero price should be preserved');
+  assert.equal(meta.currency, '$', 'Currency from USD offer');
+});
+
+test('Nexis: extractProductMetadata preserves string zero price', async () => {
+  const { extractProductMetadata } = require('../html-meta');
+  const html = '<html><body><script type="application/ld+json">{"@type":"Product","offers":{"price":"0","priceCurrency":"USD"}}</script></body></html>';
+  const meta = extractProductMetadata('https://example.com/page', html);
+  assert.equal(meta.price, '0', 'String zero price should be preserved');
+  assert.equal(meta.currency, '$', 'Currency from USD offer');
+});
+
+test('Nexis: extractProductMetadata explicit INR not overwritten by conflicting USD OG', async () => {
+  const { extractProductMetadata } = require('../html-meta');
+  const html = '<html><body><meta property="og:price:currency" content="USD"><script type="application/ld+json">{"@type":"Product","offers":{"price":100,"priceCurrency":"INR"}}</script></body></html>';
+  const meta = extractProductMetadata('https://example.com/page', html);
+  assert.equal(meta.price, 100, 'Price from JSON-LD Product');
+  assert.equal(meta.currency, '₹', 'JSON-LD INR currency must not be overwritten by OG USD');
+});
+
+test('Nexis: extractProductMetadata missing currency falls back to null', async () => {
+  const { extractProductMetadata } = require('../html-meta');
+  const html = '<html><body><script type="application/ld+json">{"@type":"Product","offers":{"price":100}}</script></body></html>';
+  const meta = extractProductMetadata('https://example.com/page', html);
+  assert.equal(meta.price, 100, 'Price from JSON-LD Product');
+  assert.equal(meta.currency, null, 'Missing currency should be null, not defaulted to INR');
+});
+
+test('Nexis: extractProductMetadata Organization before Product does not pollute fields', async () => {
+  const { extractProductMetadata } = require('../html-meta');
+  const html = '<html><head><title>Real Product Page</title></head><body><script type="application/ld+json">{"@type":"Organization","name":"Acme Corp","price":999}</script><script type="application/ld+json">{"@type":"Product","name":"Real Product","offers":{"price":50,"priceCurrency":"USD"}}</script></body></html>';
+  const meta = extractProductMetadata('https://example.com/page', html);
+  assert.equal(meta.title, 'Real Product Page', 'Title from HTML, not Organization');
+  assert.equal(meta.price, 50, 'Price from Product, not Organization');
+  assert.equal(meta.currency, '$', 'Currency from Product offer');
+  assert.equal(meta.brand, null, 'Brand should not come from Organization');
+});
+
+test('Nexis: extractProductMetadata multiple products uses first Product only', async () => {
+  const { extractProductMetadata } = require('../html-meta');
+  const html = '<html><body><script type="application/ld+json">{"@type":"Product","name":"First Product","offers":{"price":10,"priceCurrency":"USD"}}</script><script type="application/ld+json">{"@type":"Product","name":"Second Product","offers":{"price":999,"priceCurrency":"EUR"}}</script></body></html>';
+  const meta = extractProductMetadata('https://example.com/page', html);
+  assert.equal(meta.price, 10, 'Should use first Product only');
+  assert.equal(meta.currency, '$', 'Currency from first Product offer');
+});
+
+test('Nexis: extractProductMetadata multiple offers uses same offer for price+currency', async () => {
+  const { extractProductMetadata } = require('../html-meta');
+  const html = '<html><body><script type="application/ld+json">{"@type":"Product","offers":[{"price":100,"priceCurrency":"USD"},{"price":200,"priceCurrency":"INR"}]}</script></body></html>';
+  const meta = extractProductMetadata('https://example.com/page', html);
+  assert.equal(meta.price, 100, 'Price from first offer with price');
+  assert.equal(meta.currency, '$', 'Currency from SAME offer as price');
+});
+
+test('Nexis: extractProductMetadata malformed JSON-LD followed by valid Product', async () => {
+  const { extractProductMetadata } = require('../html-meta');
+  const html = '<html><body><script type="application/ld+json">{bad json</script><script type="application/ld+json">{"@type":"Product","name":"After Malformed","offers":{"price":42,"priceCurrency":"USD"}}</script></body></html>';
+  const meta = extractProductMetadata('https://example.com/page', html);
+  assert.equal(meta.price, 42, 'Valid Product after malformed block should be used');
+  assert.equal(meta.currency, '$', 'Currency from valid Product offer');
+  assert.equal(meta.title, 'After Malformed', 'Title from valid Product');
+});
+
+test('Nexis: extractProductMetadata missing title falls back to H1 then slug', async () => {
+  const { extractProductMetadata } = require('../html-meta');
+
+  // No title, no h1 → slug fallback
+  const html1 = '<html><body><script type="application/ld+json">{"@type":"Product","offers":{"price":5,"priceCurrency":"USD"}}</script></body></html>';
+  const meta1 = extractProductMetadata('https://example.com/awesome-product-page', html1);
+  assert.equal(meta1.title, 'Awesome product page', 'Slug fallback when no title/h1');
+
+  // h1 present
+  const html2 = '<html><body><h1>My H1 Title</h1><script type="application/ld+json">{"@type":"Product","offers":{"price":5,"priceCurrency":"USD"}}</script></body></html>';
+  const meta2 = extractProductMetadata('https://example.com/x', html2);
+  assert.equal(meta2.title, 'My H1 Title', 'H1 used when present');
+});
+
+test('Nexis: extractProductMetadata HTML entities and malformed character references degrade gracefully', async () => {
+  const { extractProductMetadata } = require('../html-meta');
+  const html = '<html><body><title>Tom &amp; Jerry &invalid;</title><script type="application/ld+json">{"@type":"Product","offers":{"price":7,"priceCurrency":"USD"}}</script></body></html>';
+  const meta = extractProductMetadata('https://example.com/page', html);
+  assert.equal(meta.title, 'Tom & Jerry &invalid;', '&amp; unescaped, invalid entity left as-is');
+  assert.equal(meta.price, 7, 'Price extracted alongside entities');
+  assert.equal(meta.currency, '$', 'Currency extracted alongside entities');
+});
+
 
 test('Nexis: runtime startup returns healthy /health and graceful /auth endpoints', async () => {
   process.env.NODE_ENV = 'production';

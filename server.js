@@ -1,10 +1,10 @@
-const firebaseAuth = require('./firebase-auth');
+﻿const firebaseAuth = require('./firebase-auth');
 const express = require('express');
 const cors = require('cors');
 const dotenv = require('dotenv');
 const { OpenAI } = require('openai');
 const axios = require('axios');
-const { extractTitle, extractFirstTag, extractMetaContent, extractJsonLd, extractAllJsonLd, extractJsonLdItems, unescapeHtml, removeElements, getBodyText } = require('./html-meta');
+const { extractTitle, extractFirstTag, extractMetaContent, extractJsonLd, extractAllJsonLd, extractJsonLdItems, unescapeHtml, parseProductSlugFromUrl, extractProductMetadata, removeElements, getBodyText } = require('./html-meta');
 const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
 const path = require('path');
@@ -229,94 +229,6 @@ function detectCategoryAndRetailers(title, url, text) {
     category: 'General Product',
     stores: ['Amazon', 'Flipkart', 'Croma', 'Reliance Digital', 'Tata CLiQ']
   };
-}
-
-// URL Product Slug Parser for Amazon/Flipkart/Myntra/E-commerce links
-function parseProductSlugFromUrl(url) {
-  try {
-    const urlObj = new URL(url);
-    const pathname = urlObj.pathname;
-    const parts = pathname.split('/').filter(p => p.length > 2 && !['dp', 'gp', 'product', 'buy', 'p', 'itm', 'in'].includes(p));
-    if (parts.length > 0) {
-      let slug = parts[0];
-      let cleanTitle = slug.replace(/[-_]/g, ' ').trim();
-      if (cleanTitle.length > 3) {
-        return cleanTitle.charAt(0).toUpperCase() + cleanTitle.slice(1);
-      }
-    }
-  } catch(e) {}
-  return null;
-}
-
-// Universal Structured Metadata & Price Extractor
-// Dependency-free HTML parsing (replaces cheerio). Uses html-meta helpers
-// built on regex/string operations — no css-what, domutils, or parse5 CVEs.
-function extractProductMetadata(url, html) {
-  const productInfo = {
-    title: null,
-    price: null,
-    currency: '₹',
-    brand: null
-  };
-
-  if (!html) return productInfo;
-
-  // Title: prefer <title>, fall back to <h1>
-  productInfo.title = extractTitle(html) || extractFirstTag(html, 'h1');
-
-  const slugTitle = parseProductSlugFromUrl(url);
-  if (slugTitle && (!productInfo.title || productInfo.title.toLowerCase().includes('amazon') || productInfo.title.length < 5)) {
-    productInfo.title = slugTitle;
-  }
-
-  // 1. JSON-LD Schema parsing
-  // Support multiple JSON-LD blocks, @graph arrays, and skip malformed blocks.
-  // Prefer Product-typed items over Organization/BreadcrumbList/etc.
-  const jsonLdItems = extractJsonLdItems(html);
-  const productItems = jsonLdItems.filter(
-    (item) => item && item['@type'] === 'Product'
-  );
-  const itemsToUse = productItems.length > 0 ? productItems : jsonLdItems;
-
-  let jsonLdUsed = false;
-  for (const item of itemsToUse) {
-    if (!item || typeof item !== 'object') continue;
-    // Only use Product-typed items for title/brand/price when available;
-    // otherwise fall back to the first item that has usable fields.
-    if (!jsonLdUsed || item['@type'] === 'Product') {
-      if (item.name) productInfo.title = item.name;
-      if (item.brand) productInfo.brand = typeof item.brand === 'object' ? item.brand.name : item.brand;
-      const offer = Array.isArray(item.offers) ? item.offers[0] : item.offers;
-      if (offer) {
-        if (offer.price) productInfo.price = offer.price;
-        if (offer.priceCurrency) productInfo.currency = offer.priceCurrency === 'INR' ? '₹' : (offer.priceCurrency === 'USD' ? '$' : offer.priceCurrency);
-      }
-      jsonLdUsed = true;
-    }
-  }
-
-  // 2. OpenGraph / Twitter Meta Tags
-  if (!productInfo.price) {
-    productInfo.price = extractMetaContent(html, 'property', 'og:price:amount')
-      || extractMetaContent(html, 'property', 'product:price:amount')
-      || extractMetaContent(html, 'name', 'price');
-  }
-  if (!productInfo.currency || productInfo.currency === '₹') {
-    const metaCurr = extractMetaContent(html, 'property', 'og:price:currency')
-      || extractMetaContent(html, 'property', 'product:price:currency');
-    if (metaCurr) productInfo.currency = metaCurr === 'INR' ? '₹' : (metaCurr === 'USD' ? '$' : metaCurr);
-  }
-
-  // 3. Regex Fallback
-  if (!productInfo.price && html) {
-    const priceRegex = /(?:₹|Rs\.?|INR|\$)\s?([\d,]{2,7})/i;
-    const match = html.match(priceRegex);
-    if (match && match[1]) {
-      productInfo.price = match[1].replace(/,/g, '');
-    }
-  }
-
-  return productInfo;
 }
 
 // AUTH ROUTES
@@ -653,7 +565,7 @@ app.post('/api/rag/index-feedback', requireAuth, async (req, res) => {
     const userId = req.user ? req.user.id : 'anonymous';
 
     // Split text into individual customer reviews/paragraphs
-    const rawChunks = feedback_text.split(/(?:\r?\n){2,}|\n(?=[-\*•]|\d+\.)/).map(c => c.trim()).filter(c => c.length > 10);
+    const rawChunks = feedback_text.split(/(?:\r?\n){2,}|\n(?=[-\*â€¢]|\d+\.)/).map(c => c.trim()).filter(c => c.length > 10);
     const chunks = rawChunks.length > 0 ? rawChunks : [feedback_text.trim()];
 
     const itemsToSave = chunks.map((chunkText, idx) => {
@@ -756,7 +668,7 @@ USER QUESTION:
     if (!ragAnswer) {
       ragAnswer = `Based on the RAG semantic analysis of your indexed customer feedback for query "${query}":\n\n` +
         `Top relevant findings (${topMatches.length} matching sources):\n` +
-        topMatches.map((m, i) => `• [Source #${i + 1}]: "${m.feedback_text.slice(0, 140)}..." (Match Confidence: ${Math.round(m.similarityScore * 100)}%)`).join('\n\n');
+        topMatches.map((m, i) => `â€¢ [Source #${i + 1}]: "${m.feedback_text.slice(0, 140)}..." (Match Confidence: ${Math.round(m.similarityScore * 100)}%)`).join('\n\n');
     }
 
     const citations = topMatches.map((m, i) => ({
@@ -799,11 +711,12 @@ app.get('/api/rag/stats', requireAuth, async (req, res) => {
 const PORT = process.env.PORT || 3000;
 if (require.main === module) {
   app.listen(PORT, () => {
-    console.log(`🚀 Nexis Insights API running on port ${PORT}`);
-    console.log(`🌍 Universal Multi-Category Price & Product Intelligence Engine Active`);
-    console.log(`🧠 RAG Vector Semantic Search & Q&A Engine Active`);
+    console.log(`ðŸš€ Nexis Insights API running on port ${PORT}`);
+    console.log(`ðŸŒ Universal Multi-Category Price & Product Intelligence Engine Active`);
+    console.log(`ðŸ§  RAG Vector Semantic Search & Q&A Engine Active`);
   });
 }
 
 module.exports = app;
+
 

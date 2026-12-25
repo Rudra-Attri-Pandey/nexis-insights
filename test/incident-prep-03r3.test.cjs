@@ -257,8 +257,8 @@ test('Nexis: DELETE /api/history/:id requires auth and enforces ownership determ
 });
 
 // Guaranteed temp DB cleanup after all tests complete
-test('Nexis: cheerio metadata extraction works with CJS-compatible parse5/css-what', async () => {
-  const cheerio = require('cheerio');
+test('Nexis: dependency-free HTML metadata extraction works (no cheerio/parse5/css-what)', async () => {
+  const { extractTitle, extractFirstTag, extractMetaContent, extractJsonLd, getBodyText, removeElements } = require('../html-meta');
   const html = [
     '<html><head>',
     '<title>Test Product</title>',
@@ -266,16 +266,24 @@ test('Nexis: cheerio metadata extraction works with CJS-compatible parse5/css-wh
     '<script type="application/ld+json">{"@type":"Product","name":"Widget Pro","brand":{"name":"Acme"},"offers":{"price":1999,"priceCurrency":"INR"}}</script>',
     '</head><body><h1>Widget Pro</h1><p>Surrogate \uDC00\uD800\uDC01\uD83D ok</p></body></html>',
   ].join('');
-  const $ = cheerio.load(html);
-  assert.equal($('title').text().trim(), 'Test Product');
-  assert.equal($('h1').first().text().trim(), 'Widget Pro');
-  assert.equal($('meta[property="og:price:amount"]').attr('content'), '1999');
-  assert.equal(JSON.parse($('script[type="application/ld+json"]').html()).brand.name, 'Acme');
-  assert.ok($('body').text().includes('Surrogate'));
-  // parse5 7.x (CJS-compatible, required by cheerio-select@2.1.0) does not handle
-  // malformed surrogate pairs (GHSA-wp8c-jm64-5g84). parse5 8.x fixes this but is
-  // ESM-only and incompatible with cheerio-select@2.1.0 (CJS). Verified separately:
-  // metadata extraction + valid surrogate handling work correctly.
+
+  assert.equal(extractTitle(html), 'Test Product');
+  assert.equal(extractFirstTag(html, 'h1'), 'Widget Pro');
+  assert.equal(extractMetaContent(html, 'property', 'og:price:amount'), '1999');
+  assert.equal(JSON.parse(extractJsonLd(html)).brand.name, 'Acme');
+  assert.ok(getBodyText(html).includes('Surrogate'));
+
+  // Surrogate pairs do not crash the dependency-free parser (GHSA-wp8c-jm64-5g84 fix)
+  const malformed = '<div>' + '\uDC00'.repeat(100) + '\uD800'.repeat(100) + '<span>ok</span></div>';
+  const bodyText = getBodyText(malformed);
+  assert.ok(bodyText.includes('ok'), 'Body text should contain span content');
+  assert.ok(bodyText.length > 0, 'Parser should not crash on malformed surrogates');
+
+  // Element removal works
+  const cleaned = removeElements('<script>bad</script><p>keep</p><style>css</style>', ['script', 'style']);
+  assert.ok(cleaned.includes('keep'));
+  assert.ok(!cleaned.includes('script'));
+  assert.ok(!cleaned.includes('style'));
 });
 
 test('Nexis: runtime startup returns healthy /health and graceful /auth endpoints', async () => {

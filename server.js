@@ -4,7 +4,7 @@ const cors = require('cors');
 const dotenv = require('dotenv');
 const { OpenAI } = require('openai');
 const axios = require('axios');
-const cheerio = require('cheerio');
+const { extractTitle, extractFirstTag, extractMetaContent, extractJsonLd, removeElements, getBodyText } = require('./html-meta');
 const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
 const path = require('path');
@@ -249,58 +249,64 @@ function parseProductSlugFromUrl(url) {
 }
 
 // Universal Structured Metadata & Price Extractor
-function extractProductMetadata($, url, fullText) {
-  let productInfo = {
-    title: $ ? ($('title').text().trim() || $('h1').first().text().trim()) : null,
+// Dependency-free HTML parsing (replaces cheerio). Uses html-meta helpers
+// built on regex/string operations — no css-what, domutils, or parse5 CVEs.
+function extractProductMetadata(url, html) {
+  const productInfo = {
+    title: null,
     price: null,
     currency: '₹',
     brand: null
   };
+
+  if (!html) return productInfo;
+
+  // Title: prefer <title>, fall back to <h1>
+  productInfo.title = extractTitle(html) || extractFirstTag(html, 'h1');
 
   const slugTitle = parseProductSlugFromUrl(url);
   if (slugTitle && (!productInfo.title || productInfo.title.toLowerCase().includes('amazon') || productInfo.title.length < 5)) {
     productInfo.title = slugTitle;
   }
 
-  if ($) {
-    // 1. JSON-LD Schema parsing
-    $('script[type="application/ld+json"]').each((_, el) => {
-      try {
-        const data = JSON.parse($(el).html());
-        const items = Array.isArray(data) ? data : [data];
-        for (const item of items) {
-          if (item['@type'] === 'Product' || item.offers) {
-            if (item.name) productInfo.title = item.name;
-            if (item.brand) productInfo.brand = typeof item.brand === 'object' ? item.brand.name : item.brand;
-            const offer = Array.isArray(item.offers) ? item.offers[0] : item.offers;
-            if (offer) {
-              if (offer.price) productInfo.price = offer.price;
-              if (offer.priceCurrency) productInfo.currency = offer.priceCurrency === 'INR' ? '₹' : (offer.priceCurrency === 'USD' ? '$' : offer.priceCurrency);
-            }
+  // 1. JSON-LD Schema parsing
+  const jsonLd = extractJsonLd(html);
+  if (jsonLd) {
+    try {
+      const data = JSON.parse(jsonLd);
+      const items = Array.isArray(data) ? data : [data];
+      for (const item of items) {
+        if (item['@type'] === 'Product' || item.offers) {
+          if (item.name) productInfo.title = item.name;
+          if (item.brand) productInfo.brand = typeof item.brand === 'object' ? item.brand.name : item.brand;
+          const offer = Array.isArray(item.offers) ? item.offers[0] : item.offers;
+          if (offer) {
+            if (offer.price) productInfo.price = offer.price;
+            if (offer.priceCurrency) productInfo.currency = offer.priceCurrency === 'INR' ? '₹' : (offer.priceCurrency === 'USD' ? '$' : offer.priceCurrency);
           }
         }
-      } catch(e) {}
-    });
-
-    // 2. OpenGraph / Twitter Meta Tags
-    if (!productInfo.price) {
-      const metaPrice = $('meta[property="og:price:amount"]').attr('content') || 
-                        $('meta[property="product:price:amount"]').attr('content') ||
-                        $('meta[name="price"]').attr('content');
-      if (metaPrice) productInfo.price = metaPrice;
-
-      const metaCurr = $('meta[property="og:price:currency"]').attr('content') || 
-                       $('meta[property="product:price:currency"]').attr('content');
-      if (metaCurr) productInfo.currency = metaCurr === 'INR' ? '₹' : (metaCurr === 'USD' ? '$' : metaCurr);
-    }
-
-    // 3. Regex Fallback
-    if (!productInfo.price && fullText) {
-      const priceRegex = /(?:₹|Rs\.?|INR|\$)\s?([\d,]{2,7})/i;
-      const match = fullText.match(priceRegex);
-      if (match && match[1]) {
-        productInfo.price = match[1].replace(/,/g, '');
       }
+    } catch(e) {}
+  }
+
+  // 2. OpenGraph / Twitter Meta Tags
+  if (!productInfo.price) {
+    productInfo.price = extractMetaContent(html, 'property', 'og:price:amount')
+      || extractMetaContent(html, 'property', 'product:price:amount')
+      || extractMetaContent(html, 'name', 'price');
+  }
+  if (!productInfo.currency || productInfo.currency === '₹') {
+    const metaCurr = extractMetaContent(html, 'property', 'og:price:currency')
+      || extractMetaContent(html, 'property', 'product:price:currency');
+    if (metaCurr) productInfo.currency = metaCurr === 'INR' ? '₹' : (metaCurr === 'USD' ? '$' : metaCurr);
+  }
+
+  // 3. Regex Fallback
+  if (!productInfo.price && html) {
+    const priceRegex = /(?:₹|Rs\.?|INR|\$)\s?([\d,]{2,7})/i;
+    const match = html.match(priceRegex);
+    if (match && match[1]) {
+      productInfo.price = match[1].replace(/,/g, '');
     }
   }
 
@@ -484,16 +490,16 @@ app.post('/api/analyze', requireAuth, async (req, res) => {
           maxBodyLength: 2 * 1024 * 1024
         });
 
-        const $ = cheerio.load(response.data);
-        const fullBodyText = $('body').text().replace(/\s+/g, ' ').trim();
+        const html = response.data;
+        const fullBodyText = getBodyText(html);
 
-        extractedMeta = extractProductMetadata($, fetchUrl, fullBodyText);
+        extractedMeta = extractProductMetadata(fetchUrl, html);
         categoryInfo = detectCategoryAndRetailers(extractedMeta.title, fetchUrl, fullBodyText);
 
         console.log(`[Scraper] Category: ${categoryInfo.category} | Meta:`, extractedMeta);
 
-        $('script, style, noscript, nav, footer, header').remove();
-        const scrapedText = $('body').text().replace(/\s+/g, ' ').trim();
+        const cleanedHtml = removeElements(html, ['script', 'style', 'noscript', 'nav', 'footer', 'header']);
+        const scrapedText = getBodyText(cleanedHtml);
 
         let metaHeader = `--- Live Web Scraping from ${fetchUrl} ---\n`;
         metaHeader += `Detected Category: ${categoryInfo.category}\n`;
@@ -505,7 +511,7 @@ app.post('/api/analyze', requireAuth, async (req, res) => {
       } catch (scrapeErr) {
         console.error(`[Scraper] Notice: Scraping fallback for ${fetchUrl}:`, scrapeErr.message);
         const slugTitle = parseProductSlugFromUrl(fetchUrl);
-        extractedMeta = extractProductMetadata(null, fetchUrl, '');
+        extractedMeta = extractProductMetadata(fetchUrl, '');
         if (slugTitle && !extractedMeta.title) extractedMeta.title = slugTitle;
         categoryInfo = detectCategoryAndRetailers(extractedMeta.title || '', fetchUrl, '');
         const titleText = extractedMeta.title || fetchUrl;
